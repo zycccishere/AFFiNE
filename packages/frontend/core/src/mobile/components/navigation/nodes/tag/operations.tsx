@@ -6,6 +6,7 @@ import {
   useConfirmModal,
 } from '@affine/component';
 import { usePageHelper } from '@affine/core/blocksuite/block-suite-page-list/utils';
+import { useAsyncCallback } from '@affine/core/components/hooks/affine-async-hooks';
 import { IsFavoriteIcon } from '@affine/core/components/pure/icons';
 import type { NodeOperation } from '@affine/core/desktop/components/navigation-panel';
 import { WorkspaceDialogService } from '@affine/core/modules/dialogs';
@@ -73,8 +74,11 @@ export const useNavigationPanelTagNodeOperations = (
     }
   }, [createPage, openNodeCollapsed, tagRecord]);
 
-  const handleMoveToTrash = useCallback(() => {
-    tagService.tagList.deleteTag(tagId);
+  const handleMoveToTrash = useAsyncCallback(async () => {
+    if (!(await tagService.tagList.deleteTag(tagId))) {
+      toast('Tag could not be deleted. Please try again.');
+      return;
+    }
     track.$.navigationPanel.organize.deleteOrganizeItem({ type: 'tag' });
     toast(t['com.affine.tags.delete-tags.toast']());
   }, [t, tagId, tagService.tagList]);

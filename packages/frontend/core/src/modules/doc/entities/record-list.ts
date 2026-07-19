@@ -61,6 +61,11 @@ export class DocRecordList extends Entity {
     false
   );
 
+  public readonly isLoaded$ = LiveData.from(
+    this.store.watchDocListLoaded(),
+    false
+  );
+
   public doc$(id: string) {
     return this.docsMap$.selector(map => map.get(id));
   }

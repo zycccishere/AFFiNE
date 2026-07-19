@@ -14,6 +14,28 @@ const TLD_REGEXP = /(?:\.[a-zA-Z]+)?(\.[a-zA-Z]{2,})$/;
 const IPV4_ADDR_REGEXP =
   /^(25[0-5]|2[0-4]\d|[01]?\d\d?)(\.(25[0-5]|2[0-4]\d|[01]?\d\d?)){3}$/;
 
+const WINDOWS_ABSOLUTE_PATH = /^[a-zA-Z]:[\\/]/u;
+const WINDOWS_UNC_PATH = /^\\\\[^\\/]+[\\/][^\\/]+/u;
+
+/**
+ * Returns true only for an absolute filesystem reference. In particular,
+ * protocol-relative web URLs (`//host/path`) are deliberately excluded.
+ */
+export function isAbsoluteLocalFileReference(value: string) {
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.includes('\0')) return false;
+  if (trimmed.startsWith('/') && !trimmed.startsWith('//')) return true;
+  if (WINDOWS_ABSOLUTE_PATH.test(trimmed) || WINDOWS_UNC_PATH.test(trimmed)) {
+    return true;
+  }
+  try {
+    const url = new URL(trimmed);
+    return url.protocol === 'file:' && url.pathname.startsWith('/');
+  } catch {
+    return false;
+  }
+}
+
 const toURL = (str: string) => {
   try {
     if (!URL.canParse(str)) return null;

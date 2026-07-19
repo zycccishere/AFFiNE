@@ -58,6 +58,7 @@ tsconfig.tsbuildinfo
 Thumbs.db
 
 # env
+/env.sh
 *.env.local
 *.local.env
 .history

@@ -1,4 +1,8 @@
 import { LatexExtension } from '@blocksuite/affine-inline-latex';
+import {
+  LocalFileLinkMarkdownExtension,
+  LocalFilePreviewMarkdownExtension,
+} from '@blocksuite/affine-inline-link';
 import type { AffineTextAttributes } from '@blocksuite/affine-shared/types';
 import { InlineMarkdownExtension } from '@blocksuite/std/inline';
 import type { ExtensionType } from '@blocksuite/store';
@@ -274,6 +278,8 @@ export const CodeExtension = InlineMarkdownExtension<AffineTextAttributes>({
 });
 
 export const MarkdownExtensions: ExtensionType[] = [
+  LocalFilePreviewMarkdownExtension,
+  LocalFileLinkMarkdownExtension,
   BoldItalicMarkdown,
   BoldMarkdown,
   ItalicExtension,

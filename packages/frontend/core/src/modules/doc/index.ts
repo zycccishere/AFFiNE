@@ -5,6 +5,7 @@ export { DocCreated } from './events';
 export { DocScope } from './scopes/doc';
 export { DocService } from './services/doc';
 export { DocsService } from './services/docs';
+export { isHiddenSystemDocProperties } from './utils/is-hidden-system-doc';
 
 import type { Framework } from '@toeverything/infra';
 

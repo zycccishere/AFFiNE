@@ -78,7 +78,7 @@ export const config = (): BuildOptions => {
 
   return {
     entryPoints: [
-      resolve(electronDir, './src/main/index.ts'),
+      resolve(electronDir, './src/main/bootstrap.ts'),
       resolve(electronDir, './src/preload/index.ts'),
       resolve(electronDir, './src/helper/index.ts'),
     ],

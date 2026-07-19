@@ -13,6 +13,8 @@ export class MobileSearchService extends Service {
   readonly collections = this.framework.createEntity(
     CollectionsQuickSearchSession
   );
-  readonly docs = this.framework.createEntity(DocsQuickSearchSession);
+  readonly docs = this.framework.createEntity(DocsQuickSearchSession, {
+    includeTagJournal: false,
+  });
   readonly tags = this.framework.createEntity(TagsQuickSearchSession);
 }

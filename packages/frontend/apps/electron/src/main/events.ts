@@ -6,14 +6,17 @@ import {
 } from '../shared/type';
 import { applicationMenuEvents } from './application-menu';
 import { beforeAppQuit } from './cleanup';
+import { localAIEvents } from './local-ai';
 import { logger } from './logger';
 import { powerEvents } from './power';
 import { recordingEvents } from './recording';
 import { checkSource } from './security-restrictions';
 import { sharedStorageEvents } from './shared-storage';
+import { isTargetedMainEventRegister } from './type';
 import { uiEvents } from './ui/events';
 import { updaterEvents } from './updater/event';
 import { popupEvents } from './windows-manager/popup';
+import { isActiveTab } from './windows-manager/tab-views';
 
 export const allEvents = {
   applicationMenu: applicationMenuEvents,
@@ -23,9 +26,24 @@ export const allEvents = {
   recording: recordingEvents,
   popup: popupEvents,
   power: powerEvents,
+  localAI: localAIEvents,
 };
 
 const subscriptions = new Map<number, Set<string>>();
+const AUTHENTICATION_EVENT_CHANNEL = 'ui:onAuthenticationRequest';
+let pendingAuthenticationEvent: unknown[] | undefined;
+
+function flushPendingAuthenticationEvent() {
+  if (!pendingAuthenticationEvent) return false;
+  const target = getTargetContents(AUTHENTICATION_EVENT_CHANNEL).find(wc =>
+    isActiveTab(wc)
+  );
+  if (!target) return false;
+  const pending = pendingAuthenticationEvent;
+  pendingAuthenticationEvent = undefined;
+  sendTargetedEvent(target, AUTHENTICATION_EVENT_CHANNEL, pending);
+  return true;
+}
 
 function getTargetContents(channel: string) {
   const targets: Electron.WebContents[] = [];
@@ -63,6 +81,27 @@ function removeSubscription(sender: Electron.WebContents, channel: string) {
   }
 }
 
+function logEvent(channel: string, args: unknown[]) {
+  logger.debug(
+    '[ipc-event]',
+    channel,
+    args.filter(
+      a => a !== undefined && typeof a !== 'function' && typeof a !== 'object'
+    )
+  );
+}
+
+function sendTargetedEvent(
+  target: Electron.WebContents,
+  channel: string,
+  args: unknown[]
+) {
+  if (target.isDestroyed()) return;
+  if (!subscriptions.get(target.id)?.has(channel)) return;
+  logEvent(channel, args);
+  target.send(AFFINE_EVENT_CHANNEL_NAME, channel, ...args);
+}
+
 export function registerEvents() {
   const unsubs: (() => void)[] = [];
 
@@ -74,6 +113,19 @@ export function registerEvents() {
     if (!checkSource(event) || typeof channel !== 'string') return;
     if (action === 'subscribe') {
       addSubscription(event.sender, channel);
+      if (
+        channel === AUTHENTICATION_EVENT_CHANNEL &&
+        pendingAuthenticationEvent &&
+        isActiveTab(event.sender)
+      ) {
+        // A cold-start auth deep link can arrive after BrowserWindow creation
+        // but before the app renderer has installed its IPC subscription. Keep
+        // exactly the latest one-shot request and hand it to the first trusted
+        // subscriber instead of silently dropping the login callback.
+        const pending = pendingAuthenticationEvent;
+        pendingAuthenticationEvent = undefined;
+        sendTargetedEvent(event.sender, channel, pending);
+      }
       if (channel === 'power:power-source') {
         event.sender.send(
           AFFINE_EVENT_CHANNEL_NAME,
@@ -93,24 +145,33 @@ export function registerEvents() {
   // register events
   for (const [namespace, namespaceEvents] of Object.entries(allEvents)) {
     for (const [key, eventRegister] of Object.entries(namespaceEvents)) {
-      const unsubscribe = eventRegister((...args: any[]) => {
-        const chan = `${namespace}:${key}`;
-        logger.debug(
-          '[ipc-event]',
-          chan,
-          args.filter(
-            a =>
-              a !== undefined &&
-              typeof a !== 'function' &&
-              typeof a !== 'object'
-          )
-        );
-        getTargetContents(chan).forEach(wc => {
-          if (!wc.isDestroyed()) {
-            wc.send(AFFINE_EVENT_CHANNEL_NAME, chan, ...args);
-          }
-        });
-      });
+      const chan = `${namespace}:${key}`;
+      const unsubscribe = isTargetedMainEventRegister(eventRegister)
+        ? eventRegister.register((target, ...args) => {
+            sendTargetedEvent(target, chan, args);
+          })
+        : eventRegister((...args: any[]) => {
+            logEvent(chan, args);
+            const targets = getTargetContents(chan);
+            if (chan === AUTHENTICATION_EVENT_CHANNEL) {
+              const activeTarget = targets.find(wc => isActiveTab(wc));
+              if (!activeTarget) {
+                pendingAuthenticationEvent = args;
+                return;
+              }
+              pendingAuthenticationEvent = undefined;
+              sendTargetedEvent(activeTarget, chan, args);
+            } else {
+              targets.forEach(wc => {
+                if (!wc.isDestroyed()) {
+                  wc.send(AFFINE_EVENT_CHANNEL_NAME, chan, ...args);
+                }
+              });
+            }
+            if (chan === 'ui:onActiveTabChanged') {
+              flushPendingAuthenticationEvent();
+            }
+          });
       unsubs.push(unsubscribe);
     }
   }
@@ -119,5 +180,8 @@ export function registerEvents() {
     beforeAppQuit(() => {
       unsub();
     });
+  });
+  beforeAppQuit(() => {
+    pendingAuthenticationEvent = undefined;
   });
 }

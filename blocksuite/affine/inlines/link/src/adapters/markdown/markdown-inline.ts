@@ -1,5 +1,32 @@
 import { MarkdownASTToDeltaExtension } from '@blocksuite/affine-shared/adapters';
 
+import {
+  isAbsoluteLocalFileReference,
+  localFileDisplayName,
+} from '../../markdown';
+
+export const markdownLocalFileImageToDeltaMatcher = MarkdownASTToDeltaExtension(
+  {
+    name: 'local-file-image',
+    match: ast =>
+      ast.type === 'image' &&
+      'url' in ast &&
+      isAbsoluteLocalFileReference(ast.url),
+    toDelta: ast => {
+      if (ast.type !== 'image') return [];
+      return [
+        {
+          insert: ast.alt?.trim() || localFileDisplayName(ast.url),
+          attributes: {
+            link: ast.url,
+            localFileMode: 'preview',
+          },
+        },
+      ];
+    },
+  }
+);
+
 export const markdownLinkToDeltaMatcher = MarkdownASTToDeltaExtension({
   name: 'link',
   match: ast => ast.type === 'link',
@@ -44,7 +71,13 @@ export const markdownLinkToDeltaMatcher = MarkdownASTToDeltaExtension({
     }
     return ast.children.flatMap(child =>
       context.toDelta(child).map(delta => {
-        delta.attributes = { ...delta.attributes, link: ast.url };
+        delta.attributes = {
+          ...delta.attributes,
+          link: ast.url,
+          ...(isAbsoluteLocalFileReference(ast.url)
+            ? { localFileMode: 'link' as const }
+            : {}),
+        };
         return delta;
       })
     );

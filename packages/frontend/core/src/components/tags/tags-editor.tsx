@@ -509,14 +509,14 @@ export const WorkspaceTagsInlineEditor = ({
 
   const onDeleteTag = useAsyncCallback(
     async (tagId: string) => {
-      if (await openDeleteTagConfirmModal([tagId])) {
-        tagService.tagList.deleteTag(tagId);
-        if (selectedTags.includes(tagId)) {
-          onDeselectTag(tagId);
-        }
+      if (
+        (await openDeleteTagConfirmModal([tagId])) &&
+        selectedTags.includes(tagId)
+      ) {
+        onDeselectTag(tagId);
       }
     },
-    [tagService.tagList, openDeleteTagConfirmModal, selectedTags, onDeselectTag]
+    [openDeleteTagConfirmModal, selectedTags, onDeselectTag]
   );
   const onCreateTag = useCallback(
     (name: string, color: string) => {

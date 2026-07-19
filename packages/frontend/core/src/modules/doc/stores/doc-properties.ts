@@ -25,6 +25,10 @@ export class DocPropertiesStore extends Store {
     super();
   }
 
+  get isLoaded$() {
+    return this.dbService.db.docProperties.isLoaded$;
+  }
+
   updateDocProperties(id: string, config: Partial<DocProperties>) {
     return this.dbService.db.docProperties.create({
       id,

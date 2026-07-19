@@ -1,7 +1,6 @@
 import { LifeCycleWatcher } from '@blocksuite/affine/std';
 
 import { buildAIPanelConfig } from '../ai-panel';
-import { setupSpaceAIEntry } from '../entries/space/setup-space';
 import { AffineAIPanelWidget } from '../widgets/ai-panel/ai-panel';
 
 export function getAIPageRootWatcher() {
@@ -19,7 +18,6 @@ export function getAIPageRootWatcher() {
         if (component instanceof AffineAIPanelWidget) {
           component.style.width = '630px';
           component.config = buildAIPanelConfig(component);
-          setupSpaceAIEntry(component);
         }
       });
     }

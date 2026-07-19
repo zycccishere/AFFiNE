@@ -61,6 +61,10 @@ export class AIChatRuntime {
   private createSessionPromise: Promise<
     CopilotChatHistoryFragment | null | undefined
   > | null = null;
+  private readonly sendOptionsBySession = new Map<
+    string,
+    AIChatSendOptions & { contextId?: string; docId?: string }
+  >();
   private snapshot: AIChatSnapshot;
 
   constructor(private readonly options: RuntimeOptions) {
@@ -102,6 +106,7 @@ export class AIChatRuntime {
     this.streamAbortController?.abort();
     this.contextPollingAbortController?.abort();
     this.embeddingStatusAbortController?.abort();
+    this.sendOptionsBySession.clear();
     this.listeners.clear();
   }
 
@@ -275,10 +280,21 @@ export class AIChatRuntime {
       ...this.createInitialSnapshot(scope),
       readiness: 'initializing',
     });
-    const session = await this.options.strategy.loadInitialSession(
-      scope,
-      this.options.request
-    );
+    let session: CopilotChatHistoryFragment | null | undefined;
+    try {
+      session = await this.options.strategy.loadInitialSession(
+        scope,
+        this.options.request
+      );
+    } catch (error) {
+      if (seq !== this.requestSeq) return;
+      this.commit({
+        readiness: 'ready',
+        status: 'error',
+        error: this.toError(error),
+      });
+      return;
+    }
     if (seq !== this.requestSeq) return;
     if (!session) {
       const draft = this.options.strategy.createDraftSession(scope);
@@ -300,7 +316,12 @@ export class AIChatRuntime {
     this.stop();
     this.createSessionPromise = null;
     this.createSessionPromiseKey = null;
+    this.sendOptionsBySession.clear();
     await this.initialize(scope);
+  }
+
+  private getSendOptionsKey(workspaceId: string, sessionId: string) {
+    return JSON.stringify([workspaceId, sessionId]);
   }
 
   private async ensureSession() {
@@ -335,13 +356,46 @@ export class AIChatRuntime {
   private resetLastAssistantMessage(messages: AIChatMessage[]) {
     return messages.map((message, index) =>
       index === messages.length - 1 && message.role === 'assistant'
-        ? { ...message, content: '', createdAt: new Date().toISOString() }
+        ? {
+            ...message,
+            content: '',
+            streamObjects: [],
+            attachments: [],
+            createdAt: new Date().toISOString(),
+          }
         : message
     );
   }
 
   private getLastUserMessage() {
     return this.snapshot.messages.findLast(message => message.role === 'user');
+  }
+
+  private getMessageText(message: AIChatMessage) {
+    if (message.content) return message.content;
+    if (!Array.isArray(message.streamObjects)) return '';
+    return message.streamObjects
+      .flatMap(value => {
+        if (
+          value &&
+          typeof value === 'object' &&
+          'type' in value &&
+          value.type === 'text-delta' &&
+          'textDelta' in value &&
+          typeof value.textDelta === 'string'
+        ) {
+          return [value.textDelta];
+        }
+        return [];
+      })
+      .join('');
+  }
+
+  private getConversation() {
+    return this.snapshot.messages.flatMap(message => {
+      const content = this.getMessageText(message).trim();
+      return content ? [{ role: message.role, content }] : [];
+    });
   }
 
   private async send(options: AIChatSendOptions, retryExisting = false) {
@@ -375,25 +429,51 @@ export class AIChatRuntime {
         this.openSessionObject(session, true);
       }
 
-      const stream = (await this.options.request.executeAction('chat', {
-        workspaceId: this.snapshot.scope.workspaceId,
+      const resolvedSendOptions = {
+        ...options,
+        input: content,
+        attachments: options.attachments ?? this.snapshot.composer.attachments,
+        contextId: this.snapshot.composer.context.contextId ?? undefined,
         docId:
           'docId' in this.snapshot.scope
             ? this.snapshot.scope.docId
             : undefined,
-        sessionId: session.sessionId,
-        input: content,
-        contexts: options.contexts,
-        attachments: options.attachments ?? this.snapshot.composer.attachments,
-        contextId: this.snapshot.composer.context.contextId,
         reasoning: options.reasoning ?? this.snapshot.composer.reasoning,
         toolsConfig: options.toolsConfig ?? this.snapshot.composer.toolsConfig,
         modelId: options.modelId ?? this.snapshot.composer.modelId,
+        reasoningEffort:
+          options.reasoningEffort ?? this.snapshot.composer.reasoningEffort,
+        updateDocumentSafety:
+          options.updateDocumentSafety ??
+          this.snapshot.composer.updateDocumentSafety,
+      };
+      this.sendOptionsBySession.set(
+        this.getSendOptionsKey(
+          this.snapshot.scope.workspaceId,
+          session.sessionId
+        ),
+        resolvedSendOptions
+      );
+
+      const stream = (await this.options.request.executeAction('chat', {
+        workspaceId: this.snapshot.scope.workspaceId,
+        docId: resolvedSendOptions.docId,
+        sessionId: session.sessionId,
+        input: content,
+        contexts: resolvedSendOptions.contexts,
+        attachments: resolvedSendOptions.attachments,
+        contextId: resolvedSendOptions.contextId,
+        reasoning: resolvedSendOptions.reasoning,
+        toolsConfig: resolvedSendOptions.toolsConfig,
+        modelId: resolvedSendOptions.modelId,
         isRootSession: options.isRootSession,
         where: options.where,
         control: options.control,
         stream: true,
         signal: this.streamAbortController.signal,
+        conversation: this.getConversation(),
+        reasoningEffort: resolvedSendOptions.reasoningEffort,
+        updateDocumentSafety: resolvedSendOptions.updateDocumentSafety,
       })) as AsyncIterable<string>;
 
       for await (const chunk of stream) {
@@ -409,6 +489,12 @@ export class AIChatRuntime {
           ...this.snapshot.composer,
           text: '',
           attachments: [],
+          modelId: options.modelId ?? this.snapshot.composer.modelId,
+          reasoningEffort:
+            options.reasoningEffort ?? this.snapshot.composer.reasoningEffort,
+          updateDocumentSafety:
+            options.updateDocumentSafety ??
+            this.snapshot.composer.updateDocumentSafety,
         },
       });
       await this.refreshLastMessageId(session.sessionId).catch(console.error);
@@ -430,6 +516,80 @@ export class AIChatRuntime {
       }
       return;
     }
+    const lastAssistant = this.snapshot.messages.at(-1);
+    const workspaceWriteAttempted =
+      lastAssistant?.id.startsWith('local-write:') ||
+      lastAssistant?.streamObjects?.some(value => {
+        if (!value || typeof value !== 'object') return false;
+        const event = value as {
+          type?: string;
+          toolName?: string;
+          workspaceWriteAuthorized?: boolean;
+        };
+        return (
+          (event.type === 'tool-call' || event.type === 'tool-result') &&
+          event.workspaceWriteAuthorized !== false &&
+          [
+            'doc_create',
+            'doc_update',
+            'doc_update_meta',
+            'create_document',
+            'replace_text',
+            'update_document',
+            'update_document_meta',
+          ].includes(event.toolName ?? '')
+        );
+      });
+    if (workspaceWriteAttempted) {
+      this.commit({
+        status: 'error',
+        error: new Error(
+          'This response already changed the workspace, so retrying could duplicate the change. Please send a new follow-up message instead.'
+        ),
+      });
+      return;
+    }
+    const retryOptions = this.sendOptionsBySession.get(
+      this.getSendOptionsKey(
+        this.snapshot.scope.workspaceId,
+        this.snapshot.activeSessionId
+      )
+    );
+    const retryMarkerPrefix = 'local-retry:';
+    const retryMarkerSuffix = ':assistant';
+    const restoredTurnId =
+      !retryOptions &&
+      lastAssistant?.id.startsWith(retryMarkerPrefix) &&
+      lastAssistant.id.endsWith(retryMarkerSuffix)
+        ? lastAssistant.id.slice(
+            retryMarkerPrefix.length,
+            -retryMarkerSuffix.length
+          )
+        : undefined;
+    const restoredRetryConfig = restoredTurnId
+      ? lastAssistant?.localRetryConfig
+      : undefined;
+    const restoredDocId = restoredTurnId
+      ? (this.snapshot.sessions.find(
+          session => session.sessionId === this.snapshot.activeSessionId
+        )?.docId ??
+        ('docId' in this.snapshot.scope
+          ? this.snapshot.scope.docId
+          : undefined))
+      : undefined;
+    if (
+      !retryOptions &&
+      !restoredTurnId &&
+      lastAssistant?.id.startsWith('local')
+    ) {
+      this.commit({
+        status: 'error',
+        error: new Error(
+          'This local response was restored from history without its original attachments and context. Please send a new follow-up message instead of retrying it.'
+        ),
+      });
+      return;
+    }
     const seq = ++this.requestSeq;
     this.streamAbortController?.abort();
     this.streamAbortController = new AbortController();
@@ -441,10 +601,47 @@ export class AIChatRuntime {
     try {
       const stream = (await this.options.request.executeAction('chat', {
         workspaceId: this.snapshot.scope.workspaceId,
+        docId: retryOptions?.docId ?? restoredDocId,
         sessionId: this.snapshot.activeSessionId,
+        input: retryOptions?.input,
+        contexts: retryOptions?.contexts,
+        attachments: retryOptions?.attachments,
+        contextId:
+          retryOptions?.contextId ??
+          (restoredTurnId
+            ? undefined
+            : (this.snapshot.composer.context.contextId ?? undefined)),
+        isRootSession: retryOptions?.isRootSession,
+        where: retryOptions?.where,
+        control: retryOptions?.control,
         retry: true,
+        localTurnId: restoredTurnId,
         stream: true,
         signal: this.streamAbortController.signal,
+        conversation: this.getConversation(),
+        reasoning:
+          retryOptions?.reasoning ??
+          (restoredTurnId ? false : this.snapshot.composer.reasoning),
+        toolsConfig:
+          retryOptions?.toolsConfig ??
+          (restoredTurnId
+            ? restoredRetryConfig?.toolsConfig
+            : this.snapshot.composer.toolsConfig),
+        modelId:
+          retryOptions?.modelId ??
+          (restoredTurnId
+            ? restoredRetryConfig?.modelId
+            : this.snapshot.composer.modelId),
+        reasoningEffort:
+          retryOptions?.reasoningEffort ??
+          (restoredTurnId
+            ? restoredRetryConfig?.reasoningEffort
+            : this.snapshot.composer.reasoningEffort),
+        updateDocumentSafety:
+          retryOptions?.updateDocumentSafety ??
+          (restoredTurnId
+            ? (restoredRetryConfig?.updateDocumentSafety ?? 'strict')
+            : this.snapshot.composer.updateDocumentSafety),
       })) as AsyncIterable<string>;
       for await (const chunk of stream) {
         if (seq !== this.requestSeq) return;
@@ -990,13 +1187,22 @@ export class AIChatRuntime {
   private async openSession(sessionId: string) {
     const seq = ++this.requestSeq;
     this.streamAbortController?.abort();
-    const session = await this.options.request.getSession(
-      this.snapshot.scope.workspaceId,
-      sessionId
-    );
+    this.streamAbortController = null;
+    let session: CopilotChatHistoryFragment | null;
+    try {
+      session = await this.options.request.getSession(
+        this.snapshot.scope.workspaceId,
+        sessionId
+      );
+    } catch (error) {
+      if (seq !== this.requestSeq) return;
+      this.commit({ status: 'error', error: this.toError(error) });
+      return;
+    }
     if (seq !== this.requestSeq) return;
     if (session) {
       this.openSessionObject(session);
+      this.commit({ status: 'idle', error: null });
     } else {
       this.commit({
         tabs: this.snapshot.tabs.filter(tab => tab.id !== sessionId),
@@ -1072,6 +1278,8 @@ export class AIChatRuntime {
       tabs.at(-1) ??
       this.options.strategy.createDraftSession(this.snapshot.scope);
     const seq = ++this.requestSeq;
+    this.streamAbortController?.abort();
+    this.streamAbortController = null;
     if (fallback.kind === 'session') {
       const session = await this.options.request.getSession(
         this.snapshot.scope.workspaceId,
@@ -1079,7 +1287,12 @@ export class AIChatRuntime {
       );
       if (seq !== this.requestSeq) return;
       if (session) {
-        this.commit({ tabs: tabs.length ? tabs : [fallback], sessions });
+        this.commit({
+          tabs: tabs.length ? tabs : [fallback],
+          sessions,
+          status: 'idle',
+          error: null,
+        });
         this.openSessionObject(session);
         return;
       }
@@ -1090,6 +1303,8 @@ export class AIChatRuntime {
       activeTabId: fallback.id,
       activeSessionId: fallback.kind === 'session' ? fallback.sessionId : null,
       messages: [],
+      status: 'idle',
+      error: null,
     });
   }
 
@@ -1158,6 +1373,9 @@ export class AIChatRuntime {
         'docId' in this.snapshot.scope ? this.snapshot.scope.docId : undefined,
       sessionIds: [sessionId],
     });
+    this.sendOptionsBySession.delete(
+      this.getSendOptionsKey(this.snapshot.scope.workspaceId, sessionId)
+    );
     await this.closeTab(sessionId);
   }
 
@@ -1245,6 +1463,7 @@ export class AIChatRuntime {
         textDelta?: string;
         toolCallId?: string;
         toolName?: string;
+        workspaceWriteAuthorized?: boolean;
       };
       const previous = acc.at(-1) as
         | {
@@ -1269,6 +1488,7 @@ export class AIChatRuntime {
             type?: string;
             toolCallId?: string;
             toolName?: string;
+            workspaceWriteAuthorized?: boolean;
           };
           return (
             existing.type === 'tool-call' &&
@@ -1277,9 +1497,20 @@ export class AIChatRuntime {
           );
         });
         if (index !== -1) {
-          acc[index] = curr;
+          const matchedCall = acc[index] as Record<string, unknown>;
+          acc[index] = {
+            ...matchedCall,
+            ...(curr as Record<string, unknown>),
+            workspaceWriteAuthorized: matchedCall.workspaceWriteAuthorized,
+          };
           return acc;
         }
+        const {
+          workspaceWriteAuthorized: _untrustedWriteAuthorization,
+          ...resultWithoutAuthorization
+        } = curr as Record<string, unknown>;
+        acc.push(resultWithoutAuthorization);
+        return acc;
       }
       acc.push(curr);
       return acc;
@@ -1290,6 +1521,18 @@ export class AIChatRuntime {
     if (!sessionId) return;
     const last = this.snapshot.messages.at(-1);
     if (!last || last.id) return;
+    if (
+      last.streamObjects?.some(
+        value =>
+          value !== null &&
+          typeof value === 'object' &&
+          'type' in value &&
+          value.type === 'local-ai-start' &&
+          (!('serverPersistence' in value) || value.serverPersistence !== true)
+      )
+    ) {
+      return;
+    }
     const historyIds = await this.options.request.histories.ids(
       this.snapshot.scope.workspaceId,
       'docId' in this.snapshot.scope ? this.snapshot.scope.docId : undefined,

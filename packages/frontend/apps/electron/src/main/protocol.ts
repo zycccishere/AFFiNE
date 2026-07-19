@@ -15,8 +15,17 @@ import {
   executeAuthSessionRequest,
   getAccessTokenForUrl,
   isManagedAuthEndpoint,
+  registerManagedAuthEndpoint,
+  registerPersistedManagedAuthEndpoints,
 } from './auth/auth-session';
+import {
+  isManagedAuthSessionProbe,
+  isPrivilegedAssetsApiRequest,
+  isTrustedManagedAuthRequester,
+  shouldInjectManagedAuth,
+} from './auth/request-policy';
 import { buildType, isDev } from './config';
+import { allowAffineCors } from './cors';
 import { logger } from './logger';
 
 const webStaticDir = join(resourcesPath, 'web-static');
@@ -198,24 +207,32 @@ function ensureFrameAncestors(
   });
 }
 
-function allowCors(
-  headers: Record<string, string[]>,
-  origin: string = 'assets://.'
-) {
-  // Signed blob URLs redirect to *.usercontent.affine.pro without CORS headers.
-  setHeader(headers, 'Access-Control-Allow-Origin', origin);
-  setHeader(headers, 'Access-Control-Allow-Credentials', 'true');
-  setHeader(headers, 'Access-Control-Allow-Methods', 'GET, HEAD, PUT, OPTIONS');
-  setHeader(
-    headers,
-    'Access-Control-Allow-Headers',
-    '*, Authorization, Content-Type, Range'
-  );
-}
+export async function registerProtocol() {
+  // FetchService uses absolute server URLs. Register the build's own API
+  // origin before any renderer is launched so its very first session/profile
+  // request can recover and inject the persisted native bearer.
+  registerManagedAuthEndpoint(resolveApiBaseUrl());
+  await registerPersistedManagedAuthEndpoints();
 
-export function registerProtocol() {
   protocol.handle('assets', request => {
     return handleFileRequest(request);
+  });
+
+  // The assets protocol transparently proxies /api and /graphql with native
+  // bearer credentials. Gate that privileged hop before the protocol handler:
+  // otherwise an embedded or already-destroyed renderer frame could use
+  // assets://./api as an authenticated deputy even though direct HTTPS bearer
+  // injection correctly rejects it.
+  session.defaultSession.webRequest.onBeforeRequest((details, callback) => {
+    const protectedProxy = isPrivilegedAssetsApiRequest(details.url);
+    callback({
+      cancel:
+        protectedProxy &&
+        !isTrustedManagedAuthRequester(
+          details,
+          isDev ? devServerBase : undefined
+        ),
+    });
   });
 
   session.defaultSession.webRequest.onHeadersReceived(
@@ -237,7 +254,7 @@ export function registerProtocol() {
             (protocol === 'http:' || protocol === 'https:') &&
             affineDomains.some(regex => regex.test(hostname))
           ) {
-            allowCors(responseHeaders);
+            allowAffineCors(responseHeaders);
           }
         }
       })()
@@ -252,12 +269,29 @@ export function registerProtocol() {
 
   session.defaultSession.webRequest.onBeforeSendHeaders((details, callback) => {
     const url = new URL(details.url);
-    const managedAuthRequest =
-      (url.protocol === 'http:' ||
-        url.protocol === 'https:' ||
-        url.protocol === 'ws:' ||
-        url.protocol === 'wss:') &&
-      isManagedAuthEndpoint(details.url);
+    // net.fetch uses the default session and therefore passes through this
+    // handler. Refresh requests must not wait on themselves, and CORS
+    // preflights must never carry credentials.
+    const trustedRequester = isTrustedManagedAuthRequester(
+      details,
+      isDev ? devServerBase : undefined
+    );
+    // Persisted-origin discovery is deliberately bounded so a damaged or hung
+    // auth store cannot freeze startup. A trusted app's exact session probe is
+    // also a safe lazy registration point: storage remains origin-scoped, so a
+    // missing record stays anonymous while an unreadable record fails closed
+    // below instead of falsely transitioning the renderer to signed-out.
+    if (
+      trustedRequester &&
+      isManagedAuthSessionProbe(details.url, details.method)
+    ) {
+      registerManagedAuthEndpoint(url.origin);
+    }
+    const managedAuthRequest = shouldInjectManagedAuth(
+      details.url,
+      details.method,
+      isManagedAuthEndpoint(details.url) && trustedRequester
+    );
     let cancel = false;
 
     (async () => {

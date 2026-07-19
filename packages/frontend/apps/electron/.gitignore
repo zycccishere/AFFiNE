@@ -3,6 +3,9 @@ dist
 e2e-dist-*
 
 resources/web-static
+resources/build-provenance.json
+resources/build-provenance.json.*.tmp
+.build-provenance.lock
 
 # yarn (3)
 .pnp.*

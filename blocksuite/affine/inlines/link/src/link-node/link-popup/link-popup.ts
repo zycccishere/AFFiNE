@@ -1,6 +1,10 @@
 import type { EditorIconButton } from '@blocksuite/affine-components/toolbar';
-import type { AffineInlineEditor } from '@blocksuite/affine-shared/types';
+import type {
+  AffineInlineEditor,
+  AffineTextAttributes,
+} from '@blocksuite/affine-shared/types';
 import {
+  isAbsoluteLocalFileReference,
   isValidUrl,
   normalizeUrl,
   stopPropagation,
@@ -25,6 +29,22 @@ import { property, query } from 'lit/decorators.js';
 import { choose } from 'lit/directives/choose.js';
 
 import { linkPopupStyle } from './styles';
+
+export function resolveLinkPopupValue(
+  rawValue: string,
+  currentLocalFileMode?: AffineTextAttributes['localFileMode']
+) {
+  const value = rawValue.trim();
+  if (!value) return null;
+  if (isAbsoluteLocalFileReference(value)) {
+    return {
+      link: value,
+      localFileMode: currentLocalFileMode ?? ('link' as const),
+    };
+  }
+  if (!isValidUrl(value)) return null;
+  return { link: normalizeUrl(value), localFileMode: null };
+}
 
 export class LinkPopup extends WithDisposable(ShadowlessElement) {
   static override styles = linkPopupStyle;
@@ -115,6 +135,10 @@ export class LinkPopup extends WithDisposable(ShadowlessElement) {
     );
   }
 
+  get currentLocalFileMode() {
+    return this.inlineEditor.getFormat(this.targetInlineRange).localFileMode;
+  }
+
   private _confirmBtnTemplate() {
     return html`
       <editor-icon-button
@@ -132,14 +156,17 @@ export class LinkPopup extends WithDisposable(ShadowlessElement) {
     if (!this.inlineEditor.isValidInlineRange(this.targetInlineRange)) return;
     if (!this.linkInput) return;
 
-    const linkInputValue = this.linkInput.value;
-    if (!linkInputValue || !isValidUrl(linkInputValue)) return;
-
-    const link = normalizeUrl(linkInputValue);
+    const resolved = resolveLinkPopupValue(
+      this.linkInput.value,
+      this.type === 'edit' ? this.currentLocalFileMode : undefined
+    );
+    if (!resolved) return;
+    const { link, localFileMode } = resolved;
 
     if (this.type === 'create') {
       this.inlineEditor.formatText(this.targetInlineRange, {
         link: link,
+        localFileMode,
         reference: null,
       });
       this.inlineEditor.setInlineRange(this.targetInlineRange);
@@ -147,6 +174,7 @@ export class LinkPopup extends WithDisposable(ShadowlessElement) {
       const text = this.textInput?.value ?? link;
       this.inlineEditor.insertText(this.targetInlineRange, text, {
         link: link,
+        localFileMode,
         reference: null,
       });
       this.inlineEditor.setInlineRange({
@@ -184,7 +212,13 @@ export class LinkPopup extends WithDisposable(ShadowlessElement) {
       return;
     }
     const link = this.linkInput?.value.trim();
-    const disabled = !(link && isValidUrl(link));
+    const disabled = !(
+      link &&
+      resolveLinkPopupValue(
+        link,
+        this.type === 'edit' ? this.currentLocalFileMode : undefined
+      )
+    );
     this.confirmButton.disabled = disabled;
     this.confirmButton.active = !disabled;
     this.confirmButton.requestUpdate();

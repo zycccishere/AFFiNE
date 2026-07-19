@@ -19,6 +19,8 @@ import {
 import { DocDisplayMetaService } from '@affine/core/modules/doc-display-meta';
 import { IntegrationService } from '@affine/core/modules/integration';
 import { JournalService } from '@affine/core/modules/journal';
+import { TagService } from '@affine/core/modules/tag';
+import { TagJournalSectionService } from '@affine/core/modules/tag-journal';
 import {
   ViewService,
   WorkbenchLink,
@@ -27,6 +29,7 @@ import {
 import { useI18n } from '@affine/i18n';
 import { CalendarXmarkIcon, EditIcon } from '@blocksuite/icons/rc';
 import {
+  LiveData,
   useLiveData,
   useService,
   useServiceOptional,
@@ -37,6 +40,15 @@ import dayjs from 'dayjs';
 import type { HTMLAttributes, PropsWithChildren, ReactNode } from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import {
+  getActiveTagJournalRecords,
+  getTagJournalDateHref,
+  getTagJournalRouteContext,
+  shouldRenderTagJournalSidebarControls,
+} from '../../../tag-journal/calendar-model';
+import { TagJournalSidebarControls } from '../../../tag-journal/calendar-panel';
+import { useShanghaiToday } from '../../../tag-journal/use-shanghai-today';
+import { shouldIncludeJournalActivityDoc } from './activity-visibility';
 import { CalendarEvents } from './calendar-events';
 import * as styles from './journal.css';
 import { JournalTemplateOnboarding } from './template-onboarding';
@@ -108,6 +120,22 @@ interface JournalBlockProps {
 
 type DateDotType = 'journal' | 'event' | 'activity';
 
+function useJournalActivityDocs() {
+  const docsService = useService(DocsService);
+  const activityDocs$ = useMemo(
+    () =>
+      LiveData.computed(get =>
+        get(docsService.list.docs$).map(record => ({
+          record,
+          meta: get(record.meta$),
+          properties: get(record.properties$),
+        }))
+      ),
+    [docsService]
+  );
+  return useLiveData(activityDocs$);
+}
+
 const mobile = environment.isMobile;
 export const EditorJournalPanel = () => {
   const t = useI18n();
@@ -116,9 +144,51 @@ export const EditorJournalPanel = () => {
   const viewService = useService(ViewService);
   const journalService = useService(JournalService);
   const calendar = useService(IntegrationService).calendar;
+  const tagList = useService(TagService).tagList;
+  const tagJournalService = useService(TagJournalSectionService);
   const workspaceServerService = useService(WorkspaceServerService);
   const server = useLiveData(workspaceServerService.server$);
   const location = useLiveData(viewService.view.location$);
+  const shanghaiToday = useShanghaiToday();
+  const tagJournalContext = useMemo(
+    () =>
+      getTagJournalRouteContext(
+        location.pathname,
+        location.search,
+        shanghaiToday
+      ),
+    [location.pathname, location.search, shanghaiToday]
+  );
+  const tagJournalTag = useLiveData(
+    useMemo(
+      () => tagList.tagByTagId$(tagJournalContext?.tagId),
+      [tagJournalContext?.tagId, tagList]
+    )
+  );
+  const tagJournalTagName = useLiveData(tagJournalTag?.value$);
+  const tagJournalTagColor = useLiveData(tagJournalTag?.color$);
+  const tagJournalRecordsState = useLiveData(
+    useMemo(
+      () =>
+        tagJournalContext
+          ? tagJournalService.sectionsByTagState$(tagJournalContext.tagId)
+          : undefined,
+      [tagJournalContext, tagJournalService]
+    )
+  );
+  const tagJournalStorageReady = useLiveData(tagJournalService.storageReady$);
+  const showTagJournalControls = shouldRenderTagJournalSidebarControls({
+    hasRouteContext: !!tagJournalContext,
+    // Tag options live in the workspace root document. The Tag Journal
+    // hydration latch includes that document catalog, so an initial empty
+    // TagList cannot be mistaken for a deleted Tag and a later transport
+    // pulse cannot tear down already-hydrated controls.
+    tagCatalogReady: tagJournalStorageReady,
+    tagExists: !!tagJournalTag,
+  });
+  const resolvedTagJournalContext = showTagJournalControls
+    ? tagJournalContext
+    : undefined;
   const journalDateStr = useLiveData(
     doc ? journalService.journalDate$(doc.id) : null
   );
@@ -131,7 +201,9 @@ export const EditorJournalPanel = () => {
     return rawDate ? dayjs(rawDate) : dayjs();
   }, [location.pathname, location.search]);
   const [selectedDate, setSelectedDate] = useState(() => {
-    return journalDate ?? routeDate ?? dayjs();
+    return tagJournalContext
+      ? dayjs(tagJournalContext.selectedDate)
+      : (journalDate ?? routeDate ?? dayjs());
   });
   const [calendarCursor, setCalendarCursor] = useState(selectedDate);
   const calendarCursorMonthKey = useMemo(() => {
@@ -143,24 +215,44 @@ export const EditorJournalPanel = () => {
   const calendarCursorMonthEnd = useMemo(() => {
     return dayjs(`${calendarCursorMonthKey}-01`).endOf('month');
   }, [calendarCursorMonthKey]);
-  const docRecords = useLiveData(useService(DocsService).list.docs$);
+  const activityDocs = useJournalActivityDocs();
   const allJournalDates = useLiveData(journalService.allJournalDates$);
   const eventDates = useLiveData(calendar.eventDates$);
   const workspaceCalendars = useLiveData(calendar.workspaceCalendars$);
   const workspaceCalendarId = workspaceCalendars[0]?.id;
+  const activeTagJournalDates = useMemo(
+    () =>
+      new Set(
+        resolvedTagJournalContext
+          ? getActiveTagJournalRecords(
+              tagJournalRecordsState?.records ?? []
+            ).map(record => record.dateKey)
+          : []
+      ),
+    [resolvedTagJournalContext, tagJournalRecordsState]
+  );
 
   useEffect(() => {
+    if (!resolvedTagJournalContext) return;
+    const nextDate = dayjs(resolvedTagJournalContext.selectedDate);
+    if (!nextDate.isSame(selectedDate, 'day')) {
+      setSelectedDate(nextDate);
+    }
+  }, [resolvedTagJournalContext, selectedDate]);
+
+  useEffect(() => {
+    if (resolvedTagJournalContext) return;
     if (journalDate && !journalDate.isSame(selectedDate, 'day')) {
       setSelectedDate(journalDate);
     }
-  }, [journalDate, selectedDate]);
+  }, [journalDate, resolvedTagJournalContext, selectedDate]);
 
   useEffect(() => {
-    if (journalDate || !routeDate) return;
+    if (resolvedTagJournalContext || journalDate || !routeDate) return;
     if (!routeDate.isSame(selectedDate, 'day')) {
       setSelectedDate(routeDate);
     }
-  }, [journalDate, routeDate, selectedDate]);
+  }, [journalDate, resolvedTagJournalContext, routeDate, selectedDate]);
 
   useEffect(() => {
     setCalendarCursor(selectedDate);
@@ -180,18 +272,34 @@ export const EditorJournalPanel = () => {
 
   const onDateSelect = useCallback(
     (date: string) => {
+      if (resolvedTagJournalContext) {
+        setSelectedDate(dayjs(date));
+        workbench.open(
+          getTagJournalDateHref(resolvedTagJournalContext.tagId, date),
+          {
+            at: 'active',
+          }
+        );
+        return;
+      }
       if (dayjs(date).isSame(selectedDate, 'day')) return;
       setSelectedDate(dayjs(date));
       openJournal(date);
     },
-    [openJournal, selectedDate]
+    [openJournal, resolvedTagJournalContext, selectedDate, workbench]
   );
 
   const docActivityDates = useMemo(() => {
     const dates = new Set<string>();
-    for (const docRecord of docRecords) {
-      const meta = docRecord.meta$.value;
-      if (meta.trash) continue;
+    for (const { meta, properties } of activityDocs) {
+      if (
+        !shouldIncludeJournalActivityDoc({
+          trash: meta.trash,
+          properties,
+        })
+      ) {
+        continue;
+      }
       if (meta.createDate) {
         dates.add(dayjs(meta.createDate).format('YYYY-MM-DD'));
       }
@@ -200,7 +308,7 @@ export const EditorJournalPanel = () => {
       }
     }
     return dates;
-  }, [docRecords]);
+  }, [activityDocs]);
 
   useEffect(() => {
     calendar.revalidateWorkspaceCalendars().catch(() => undefined);
@@ -244,6 +352,7 @@ export const EditorJournalPanel = () => {
     (cell: DateCell) => {
       const dateKey = cell.date.format('YYYY-MM-DD');
       const dotTypes = getDotType(dateKey);
+      const hasTagJournalSection = activeTagJournalDates.has(dateKey);
       return (
         <button
           className={styles.journalDateCell}
@@ -252,13 +361,24 @@ export const EditorJournalPanel = () => {
           data-is-today={cell.isToday}
           data-not-current-month={cell.notCurrentMonth}
           data-selected={cell.selected}
-          data-is-journal={isJournal}
+          data-is-journal={isJournal || !!resolvedTagJournalContext}
           data-has-journal={allJournalDates.has(dateKey)}
           data-mobile={mobile}
         >
           {cell.label}
-          {!cell.selected && dotTypes.length ? (
+          {!cell.selected && (hasTagJournalSection || dotTypes.length) ? (
             <div className={styles.journalDateCellDotContainer}>
+              {hasTagJournalSection ? (
+                <span
+                  className={styles.journalDateCellDot}
+                  style={
+                    tagJournalTagColor
+                      ? { backgroundColor: tagJournalTagColor }
+                      : undefined
+                  }
+                  aria-hidden="true"
+                />
+              ) : null}
               {dotTypes.map(dotType => (
                 <div
                   key={dotType}
@@ -273,7 +393,14 @@ export const EditorJournalPanel = () => {
         </button>
       );
     },
-    [allJournalDates, getDotType, isJournal]
+    [
+      activeTagJournalDates,
+      allJournalDates,
+      getDotType,
+      isJournal,
+      tagJournalTagColor,
+      resolvedTagJournalContext,
+    ]
   );
 
   return (
@@ -294,6 +421,18 @@ export const EditorJournalPanel = () => {
           cellSize={34}
         />
       </div>
+      {showTagJournalControls && tagJournalContext && tagJournalTag ? (
+        <TagJournalSidebarControls
+          tagId={tagJournalContext.tagId}
+          tagName={tagJournalTagName || 'Untitled tag'}
+          tagColor={tagJournalTagColor}
+          selectedDate={selectedDate.format('YYYY-MM-DD')}
+          recordsState={
+            tagJournalRecordsState ?? { status: 'loading', records: [] }
+          }
+          storageReady={tagJournalStorageReady}
+        />
+      ) : null}
       <JournalTemplateOnboarding />
       <JournalConflictBlock date={selectedDate} />
       <CalendarEvents date={selectedDate} />
@@ -331,20 +470,28 @@ const JournalDailyCountBlock = ({ date }: JournalBlockProps) => {
   const nodeRef = useRef<HTMLDivElement>(null);
   const t = useI18n();
   const [activeItem, setActiveItem] = useState<NavItemName>('createdToday');
-  const docRecords = useLiveData(useService(DocsService).list.docs$);
+  const activityDocs = useJournalActivityDocs();
 
   const getTodaysPages = useCallback(
     (field: 'createDate' | 'updatedDate') => {
       return sortPagesByDate(
-        docRecords.filter(docRecord => {
-          const meta = docRecord.meta$.value;
-          if (meta.trash) return false;
-          return meta[field] && dayjs(meta[field]).isSame(date, 'day');
-        }),
+        activityDocs
+          .filter(({ meta, properties }) => {
+            if (
+              !shouldIncludeJournalActivityDoc({
+                trash: meta.trash,
+                properties,
+              })
+            ) {
+              return false;
+            }
+            return meta[field] && dayjs(meta[field]).isSame(date, 'day');
+          })
+          .map(({ record }) => record),
         field
       );
     },
-    [date, docRecords]
+    [activityDocs, date]
   );
 
   const createdToday = useMemo(

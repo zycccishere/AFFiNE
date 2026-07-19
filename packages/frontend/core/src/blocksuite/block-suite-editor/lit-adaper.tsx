@@ -57,6 +57,7 @@ interface BlocksuiteEditorProps {
   page: Store;
   readonly?: boolean;
   shared?: boolean;
+  contentOnly?: boolean;
   defaultOpenProperty?: DefaultOpenProperty;
 }
 
@@ -171,6 +172,7 @@ export const BlocksuiteDocEditor = forwardRef<
     titleRef: externalTitleRef,
     defaultOpenProperty,
     readonly,
+    contentOnly,
   },
   ref
 ) {
@@ -255,16 +257,22 @@ export const BlocksuiteDocEditor = forwardRef<
 
   return (
     <>
-      <div className={styles.affineDocViewport}>
-        {!BUILD_CONFIG.isMobileEdition ? (
+      <div
+        className={
+          contentOnly ? styles.contentOnlyDocViewport : styles.affineDocViewport
+        }
+      >
+        {!contentOnly && !BUILD_CONFIG.isMobileEdition ? (
           <DocIconPicker docId={page.id} readonly={readonly || shared} />
         ) : null}
-        {!isJournal ? (
-          <LitDocTitle doc={page} ref={onTitleRef} />
-        ) : (
-          <BlocksuiteEditorJournalDocTitle page={page} />
-        )}
-        {!shared && displayDocInfo ? (
+        {!contentOnly ? (
+          !isJournal ? (
+            <LitDocTitle doc={page} ref={onTitleRef} />
+          ) : (
+            <BlocksuiteEditorJournalDocTitle page={page} />
+          )
+        ) : null}
+        {!contentOnly && !shared && displayDocInfo ? (
           <div className={styles.docPropertiesTableContainer}>
             <WorkspacePropertiesTable
               className={styles.docPropertiesTable}
@@ -287,10 +295,10 @@ export const BlocksuiteDocEditor = forwardRef<
           data-testid="page-editor-blank"
           onClick={onClickBlank}
         ></div>
-        {!readonly && !BUILD_CONFIG.isMobileEdition && (
+        {!contentOnly && !readonly && !BUILD_CONFIG.isMobileEdition && (
           <StarterBar doc={page} />
         )}
-        {!shared && displayBiDirectionalLink ? (
+        {!contentOnly && !shared && displayBiDirectionalLink ? (
           <BiDirectionalLinkPanel />
         ) : null}
       </div>

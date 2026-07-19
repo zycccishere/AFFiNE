@@ -4,6 +4,7 @@
 import { UserFriendlyError } from '@affine/error';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
+import { actionDefinitions } from './action-definitions';
 import { type CopilotClient, Endpoint } from './copilot-client';
 import { textToText, toImage } from './message-transport';
 import { AIRequestService } from './service';
@@ -32,6 +33,13 @@ const electronApis = vi.hoisted(() => ({
         >;
       }
     | undefined,
+  localAI: undefined as
+    | {
+        readChatTurns: ReturnType<typeof vi.fn>;
+        abortChatSession: ReturnType<typeof vi.fn>;
+        clearChatTurns: ReturnType<typeof vi.fn>;
+      }
+    | undefined,
 }));
 
 const createWorkspaceByokLocalLeaseMutation = vi.hoisted(() =>
@@ -40,6 +48,10 @@ const createWorkspaceByokLocalLeaseMutation = vi.hoisted(() =>
 
 vi.mock('@affine/electron-api', () => ({
   apis: electronApis,
+}));
+
+vi.mock('@affine/core/components/affine/auth/ai-login-required', () => ({
+  showAILoginRequiredAtom: Symbol('showAILoginRequiredAtom'),
 }));
 
 vi.mock('@affine/graphql', () => ({
@@ -73,6 +85,7 @@ function createClient(
       | 'createMessage'
       | 'getSessions'
       | 'getHistories'
+      | 'cleanupSessions'
       | 'chatTextStream'
       | 'imagesStream'
     >
@@ -88,6 +101,7 @@ function createClient(
     createMessage: vi.fn().mockResolvedValue('message-1'),
     getSessions: vi.fn().mockResolvedValue([]),
     getHistories: vi.fn().mockResolvedValue([]),
+    cleanupSessions: vi.fn().mockResolvedValue(undefined),
     chatTextStream: vi.fn(() => createClosedEventSource()),
     imagesStream: vi.fn(() => createClosedEventSource()),
     ...overrides,
@@ -111,6 +125,7 @@ async function drainActionResult(
 describe('runtime request transport BYOK local lease handling', () => {
   beforeEach(() => {
     vi.stubGlobal('BUILD_CONFIG', { isElectron: true });
+    electronApis.localAI = undefined;
     electronApis.byokStorage = {
       isSupported: vi.fn().mockResolvedValue(true),
       getWorkspaceLeaseProviders: vi.fn().mockResolvedValue([
@@ -133,6 +148,7 @@ describe('runtime request transport BYOK local lease handling', () => {
       sessionId: 'session-1',
       workspaceId: 'workspace-1',
       content: 'hello',
+      modelId: 'legacy-cloud-model',
     }) as Promise<string>;
 
     await expect(result).rejects.toThrow('mutation failed');
@@ -155,6 +171,7 @@ describe('runtime request transport BYOK local lease handling', () => {
         sessionId: 'session-1',
         workspaceId: 'workspace-1',
         content: 'hello',
+        modelId: 'legacy-cloud-model',
         stream: true,
         signal: controller.signal,
       }) as AsyncIterable<string>
@@ -193,6 +210,25 @@ describe('AIRequestService action definitions', () => {
   beforeEach(() => {
     vi.stubGlobal('BUILD_CONFIG', { isElectron: false });
     electronApis.byokStorage = undefined;
+    electronApis.localAI = undefined;
+  });
+
+  test('normalizes empty chat context arrays before selecting the transport', () => {
+    expect(
+      actionDefinitions.chat.buildParams?.({
+        input: 'hello',
+        workspaceId: 'workspace-1',
+        docId: 'doc-1',
+        contexts: { docs: [], files: [] },
+      })
+    ).toEqual({
+      docs: undefined,
+      files: undefined,
+      selectedSnapshot: undefined,
+      selectedMarkdown: undefined,
+      html: undefined,
+      currentDocId: 'doc-1',
+    });
   });
 
   test('routes action-stream requests through action endpoint', async () => {
@@ -376,4 +412,356 @@ describe('AIRequestService action definitions', () => {
       })
     );
   });
+});
+
+describe('AIRequestService local response history', () => {
+  beforeEach(() => {
+    vi.stubGlobal('BUILD_CONFIG', { isElectron: true });
+    electronApis.byokStorage = undefined;
+    electronApis.localAI = {
+      readChatTurns: vi.fn().mockResolvedValue({ status: 'ok', turns: [] }),
+      abortChatSession: vi.fn().mockResolvedValue(true),
+      clearChatTurns: vi.fn().mockResolvedValue(true),
+    };
+  });
+
+  test('restores both sides of a local turn and keeps write-marked text visible', async () => {
+    electronApis.localAI?.readChatTurns.mockResolvedValue({
+      status: 'ok',
+      turns: [
+        {
+          id: 'submission-1',
+          userMessageId: 'submission-1',
+          assistantMessageId: 'response-1',
+          userContent: 'replace the page',
+          assistantContent: 'The page was replaced.',
+          workspaceWriteAttempted: true,
+          state: 'completed',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    });
+    const history = {
+      sessionId: 'session-1',
+      workspaceId: 'workspace-1',
+      docId: 'doc-1',
+      messages: [],
+    };
+    const service = new AIRequestService(
+      createClient({
+        getHistories: vi.fn().mockResolvedValue([history]),
+      })
+    );
+
+    const restored = await service.getSession('workspace-1', 'session-1');
+
+    expect(restored?.messages).toEqual([
+      expect.objectContaining({
+        id: 'submission-1',
+        role: 'user',
+        content: 'replace the page',
+      }),
+      expect.objectContaining({
+        id: 'local-write:submission-1:assistant',
+        role: 'assistant',
+        content: 'The page was replaced.',
+        streamObjects: null,
+      }),
+    ]);
+  });
+
+  test('restores immutable model, effort, and document safety for a retryable local turn', async () => {
+    electronApis.localAI?.readChatTurns.mockResolvedValue({
+      status: 'ok',
+      turns: [
+        {
+          id: 'turn-1',
+          userContent: 'question',
+          assistantContent: 'answer',
+          state: 'completed',
+          retryable: true,
+          model: 'gpt-5.6-terra',
+          reasoningEffort: 'xhigh',
+          updateDocumentSafety: 'compatible',
+          workspaceToolPolicy: {
+            searchWorkspace: false,
+            readingDocs: true,
+          },
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    });
+    const service = new AIRequestService(
+      createClient({
+        getHistories: vi.fn().mockResolvedValue([
+          {
+            sessionId: 'session-1',
+            workspaceId: 'workspace-1',
+            docId: 'doc-1',
+            messages: [],
+          },
+        ]),
+      })
+    );
+
+    const restored = await service.getSession('workspace-1', 'session-1');
+
+    expect(restored?.messages.at(-1)).toEqual(
+      expect.objectContaining({
+        id: 'local-retry:turn-1:assistant',
+        localRetryConfig: {
+          modelId: 'gpt-5.6-terra',
+          reasoningEffort: 'xhigh',
+          updateDocumentSafety: 'compatible',
+          toolsConfig: {
+            searchWorkspace: false,
+            readingDocs: true,
+          },
+        },
+      })
+    );
+  });
+
+  test('deduplicates by explicit message IDs and gives cloud messages priority', async () => {
+    electronApis.localAI?.readChatTurns.mockResolvedValue({
+      status: 'ok',
+      turns: [
+        {
+          id: 'submission-1',
+          userMessageId: 'submission-1',
+          assistantMessageId: 'response-1',
+          userContent: 'local user copy',
+          assistantContent: 'local assistant copy',
+          createdAt: '2026-01-01T00:00:00.000Z',
+        },
+      ],
+    });
+    const cloudMessages = [
+      {
+        id: 'submission-1',
+        role: 'user',
+        content: 'cloud user copy',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'response-1',
+        role: 'assistant',
+        content: 'cloud assistant copy',
+        createdAt: '2026-01-01T00:00:01.000Z',
+      },
+    ];
+    const service = new AIRequestService(
+      createClient({
+        getHistories: vi.fn().mockResolvedValue([
+          {
+            sessionId: 'session-1',
+            workspaceId: 'workspace-1',
+            docId: 'doc-1',
+            messages: cloudMessages,
+          },
+        ]),
+      })
+    );
+
+    const restored = await service.getSession('workspace-1', 'session-1');
+
+    expect(restored?.messages).toEqual(cloudMessages);
+  });
+
+  test('places a local assistant next to its cloud user without clock-based reordering', async () => {
+    electronApis.localAI?.readChatTurns.mockResolvedValue({
+      status: 'ok',
+      turns: [
+        {
+          id: 'submission-1',
+          userMessageId: 'submission-1',
+          userContent: 'question one',
+          assistantContent: 'local answer one',
+          createdAt: '2099-01-01T00:00:00.000Z',
+        },
+      ],
+    });
+    const cloudMessages = [
+      {
+        id: 'submission-1',
+        role: 'user',
+        content: 'cloud question one',
+        createdAt: '2026-01-01T00:00:00.000Z',
+      },
+      {
+        id: 'submission-2',
+        role: 'user',
+        content: 'cloud question two',
+        createdAt: '2026-01-01T00:00:01.000Z',
+      },
+    ];
+    const service = new AIRequestService(
+      createClient({
+        getHistories: vi.fn().mockResolvedValue([
+          {
+            sessionId: 'session-1',
+            workspaceId: 'workspace-1',
+            docId: 'doc-1',
+            messages: cloudMessages,
+          },
+        ]),
+      })
+    );
+
+    const restored = await service.getSession('workspace-1', 'session-1');
+
+    expect(restored?.messages.map(message => message.id)).toEqual([
+      'submission-1',
+      'local:submission-1:assistant',
+      'submission-2',
+    ]);
+  });
+
+  test.each([
+    {
+      state: 'streaming',
+      failureMessage: undefined,
+      notice: '[Recovered unfinished local response.]',
+    },
+    {
+      state: 'error',
+      failureMessage: 'Network failed',
+      notice: '[This local response failed: Network failed]',
+    },
+    {
+      state: 'aborted',
+      failureMessage: undefined,
+      notice: '[This local response was stopped before completion.]',
+    },
+  ] as const)(
+    'marks a restored $state response as non-completed',
+    async ({ state, failureMessage, notice }) => {
+      electronApis.localAI?.readChatTurns.mockResolvedValue({
+        status: 'ok',
+        turns: [
+          {
+            id: `turn-${state}`,
+            userContent: 'question',
+            assistantContent: 'partial',
+            state,
+            failureMessage,
+            createdAt: '2026-01-01T00:00:00.000Z',
+          },
+        ],
+      });
+      const service = new AIRequestService(
+        createClient({
+          getHistories: vi.fn().mockResolvedValue([
+            {
+              sessionId: 'session-1',
+              workspaceId: 'workspace-1',
+              messages: [],
+            },
+          ]),
+        })
+      );
+
+      const restored = await service.getSession('workspace-1', 'session-1');
+      expect(restored?.messages.at(-1)).toEqual(
+        expect.objectContaining({
+          id: `local:turn-${state}:assistant`,
+          content: `partial\n\n${notice}`,
+        })
+      );
+    }
+  );
+
+  test.each([
+    {
+      result: { status: 'unavailable', reason: 'encryption-unavailable' },
+    },
+    {
+      result: { status: 'corrupt', reason: 'decrypt-failed' },
+    },
+    {
+      result: { status: 'unavailable', reason: 'too-large' },
+    },
+  ])(
+    'keeps cloud history when local history is $result.status/$result.reason',
+    async ({ result }) => {
+      electronApis.localAI?.readChatTurns.mockResolvedValue(result);
+      const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const cloudSession = {
+        sessionId: 'session-1',
+        workspaceId: 'workspace-1',
+        messages: [],
+      };
+      const service = new AIRequestService(
+        createClient({
+          getHistories: vi.fn().mockResolvedValue([cloudSession]),
+        })
+      );
+
+      await expect(
+        service.getSession('workspace-1', 'session-1')
+      ).resolves.toBe(cloudSession);
+      expect(warning).toHaveBeenCalled();
+      warning.mockRestore();
+    }
+  );
+
+  test('degrades a throwing local read per session without dropping the cloud list', async () => {
+    electronApis.localAI?.readChatTurns
+      .mockRejectedValueOnce(new Error('IPC failed'))
+      .mockResolvedValueOnce({ status: 'ok', turns: [] });
+    const warning = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const sessions = [
+      { sessionId: 'session-1', workspaceId: 'workspace-1', messages: [] },
+      { sessionId: 'session-2', workspaceId: 'workspace-1', messages: [] },
+    ];
+    const service = new AIRequestService(
+      createClient({ getSessions: vi.fn().mockResolvedValue(sessions) })
+    );
+
+    await expect(service.getSessions('workspace-1')).resolves.toEqual(sessions);
+    expect(warning).toHaveBeenCalledOnce();
+    warning.mockRestore();
+  });
+
+  test('aborts and flushes the session before cloud and local deletion', async () => {
+    const order: string[] = [];
+    electronApis.localAI?.abortChatSession.mockImplementation(async () => {
+      order.push('abort');
+      return true;
+    });
+    electronApis.localAI?.clearChatTurns.mockImplementation(async () => {
+      order.push('clear');
+      return true;
+    });
+    const service = new AIRequestService(
+      createClient({
+        cleanupSessions: vi.fn().mockImplementation(async () => {
+          order.push('cloud');
+        }),
+      })
+    );
+
+    await service.cleanupSessions({
+      workspaceId: 'workspace-1',
+      docId: 'doc-1',
+      sessionIds: ['session-1'],
+    });
+    expect(order).toEqual(['abort', 'cloud', 'clear']);
+  });
+
+  test.each([false, null])(
+    'fails cleanup when encrypted history deletion returns %s',
+    async clearResult => {
+      electronApis.localAI?.clearChatTurns.mockResolvedValue(clearResult);
+      const service = new AIRequestService(createClient());
+
+      await expect(
+        service.cleanupSessions({
+          workspaceId: 'workspace-1',
+          docId: 'doc-1',
+          sessionIds: ['session-1'],
+        })
+      ).rejects.toThrow('Failed to clear local AI chat history.');
+    }
+  );
 });

@@ -203,6 +203,12 @@ export const AllPage = () => {
                   method: 'is',
                   value: 'false',
                 },
+                {
+                  type: 'system',
+                  key: 'hidden-system-doc',
+                  method: 'is',
+                  value: 'false',
+                },
               ],
             }
           : {
@@ -230,6 +236,12 @@ export const AllPage = () => {
                 {
                   type: 'system',
                   key: 'trash',
+                  method: 'is',
+                  value: 'false',
+                },
+                {
+                  type: 'system',
+                  key: 'hidden-system-doc',
                   method: 'is',
                   value: 'false',
                 },

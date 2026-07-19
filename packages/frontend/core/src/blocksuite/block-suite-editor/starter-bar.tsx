@@ -1,8 +1,5 @@
 import { MenuSeparator } from '@affine/component';
-import {
-  handleInlineAskAIAction,
-  pageAIGroups,
-} from '@affine/core/blocksuite/ai';
+import { AIAppEvents } from '@affine/core/blocksuite/ai';
 import { useEnableAI } from '@affine/core/components/hooks/affine/use-enable-ai';
 import { DocsService } from '@affine/core/modules/doc';
 import { EditorService } from '@affine/core/modules/editor';
@@ -13,7 +10,6 @@ import {
 } from '@affine/core/modules/template-doc/view/template-list-menu';
 import { useI18n } from '@affine/i18n';
 import track from '@affine/track';
-import { PageRootBlockComponent } from '@blocksuite/affine/blocks/root';
 import type { Store } from '@blocksuite/affine/store';
 import {
   AiIcon,
@@ -92,26 +88,10 @@ const StarterBarNotEmpty = ({ doc }: { doc: Store }) => {
   }, []);
 
   const startWithAI = useCallback(() => {
-    const std = editorService.editor.editorContainer$.value?.std;
-    if (!std) return;
+    const host = editorService.editor.editorContainer$.value?.host;
+    if (!host) return;
 
-    const rootBlockId = std.host.store.root?.id;
-    if (!rootBlockId) return;
-
-    const rootComponent = std.view.getBlock(rootBlockId);
-    if (!(rootComponent instanceof PageRootBlockComponent)) return;
-
-    const { id, created } = rootComponent.focusFirstParagraph();
-    if (created) {
-      const subscription = std.view.viewUpdated.subscribe(v => {
-        if (v.id === id) {
-          subscription.unsubscribe();
-          handleInlineAskAIAction(std.host, pageAIGroups);
-        }
-      });
-    } else {
-      handleInlineAskAIAction(std.host, pageAIGroups);
-    }
+    AIAppEvents.requestOpenWithChat.next({ host, autoSelect: true });
   }, [editorService.editor]);
 
   const showTemplate = !isTemplate;

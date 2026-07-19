@@ -1,4 +1,5 @@
 import { toast, useConfirmModal } from '@affine/component';
+import { AIAppEvents } from '@affine/core/blocksuite/ai';
 import {
   PreconditionStrategy,
   registerAffineCommand,
@@ -15,7 +16,9 @@ import { UserFriendlyError } from '@affine/error';
 import { useI18n } from '@affine/i18n';
 import { track } from '@affine/track';
 import {
+  CommentIcon,
   EdgelessIcon,
+  HighLightDuotoneIcon,
   HistoryIcon,
   LocalWorkspaceIcon,
   PageIcon,
@@ -31,6 +34,23 @@ import { useCallback, useEffect } from 'react';
 import { pageHistoryModalAtom } from '../../../components/atoms/page-history';
 import { useBlockSuiteMetaHelper } from './use-block-suite-meta-helper';
 import { useExportPage } from './use-export-page';
+import {
+  applyYellowHighlight,
+  canApplyYellowHighlight,
+  CONTINUE_IN_AI_CHAT_KEYBINDING,
+  useRegisterBlocksuiteEditorPhysicalShortcuts,
+  YELLOW_HIGHLIGHT_KEYBINDING,
+} from './use-register-blocksuite-editor-physical-shortcuts';
+
+export {
+  applyYellowHighlight,
+  canApplyYellowHighlight,
+  hasHighlightableSelection,
+  isContinueInAIChatKeyboardEvent,
+  isPlainTextInputEvent,
+  isYellowHighlightKeyboardEvent,
+  YELLOW_HIGHLIGHT_KEYBINDING,
+} from './use-register-blocksuite-editor-physical-shortcuts';
 
 export function useRegisterBlocksuiteEditorCommands(
   editor: Editor,
@@ -51,6 +71,7 @@ export function useRegisterBlocksuiteEditorCommands(
   const favAdapter = useService(CompatibleFavoriteItemsAdapter);
   const favorite = useLiveData(favAdapter.isFavorite$(docId, 'doc'));
   const trash = useLiveData(doc.trash$);
+  useRegisterBlocksuiteEditorPhysicalShortcuts(editor, active, trash);
 
   const setPageHistoryModalState = useSetAtom(pageHistoryModalAtom);
   const workspaceDialogService = useService(WorkspaceDialogService);
@@ -370,6 +391,69 @@ export function useRegisterBlocksuiteEditorCommands(
         })
       );
     }
+
+    const runYellowHighlight = () => {
+      const editorContainer = editor.editorContainer$.value;
+      const std = editorContainer?.std;
+      const editorHost = editorContainer?.host;
+      if (!std || !editorHost || !canApplyYellowHighlight(std, editorHost)) {
+        return;
+      }
+
+      applyYellowHighlight(std);
+    };
+
+    unsubs.push(
+      registerAffineCommand({
+        id: 'editor:highlight-selection-yellow',
+        category: `editor:${mode}`,
+        preconditionStrategy: () => {
+          const editorContainer = editor.editorContainer$.value;
+          const std = editorContainer?.std;
+          const editorHost = editorContainer?.host;
+          return (
+            !trash &&
+            !!std &&
+            !!editorHost &&
+            canApplyYellowHighlight(std, editorHost)
+          );
+        },
+        icon: <HighLightDuotoneIcon />,
+        label: 'Highlight selection in yellow',
+        keyBinding: {
+          binding: YELLOW_HIGHLIGHT_KEYBINDING,
+          capture: true,
+          // The global command registry always prevents the browser event,
+          // including while focus is in an unrelated input. Register a scoped
+          // physical-key listener through the editor host hook instead.
+          skipRegister: true,
+        },
+        run: runYellowHighlight,
+      })
+    );
+
+    unsubs.push(
+      registerAffineCommand({
+        id: 'editor:continue-in-ai-chat',
+        category: `editor:${mode}`,
+        preconditionStrategy,
+        icon: <CommentIcon />,
+        label: 'Continue selection in AI Chat',
+        keyBinding: {
+          // Use the physical K key so macOS Option input does not change the
+          // character seen by the shortcut matcher.
+          binding: CONTINUE_IN_AI_CHAT_KEYBINDING,
+          capture: true,
+          skipRegister: true,
+        },
+        run() {
+          const host = editor.editorContainer$.value?.host;
+          if (!host) return;
+
+          AIAppEvents.requestOpenWithChat.next({ host, autoSelect: true });
+        },
+      })
+    );
 
     unsubs.push(
       registerAffineCommand({

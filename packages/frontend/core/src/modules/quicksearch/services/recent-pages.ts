@@ -1,6 +1,10 @@
 import { Service } from '@toeverything/infra';
 
-import type { DocRecord, DocsService } from '../../doc';
+import {
+  type DocRecord,
+  type DocsService,
+  isHiddenSystemDocProperties,
+} from '../../doc';
 import type { WorkspaceLocalState } from '../../workspace';
 
 const RECENT_PAGES_LIMIT = 3; // adjust this?
@@ -30,7 +34,10 @@ export class RecentDocsService extends Service {
     const docs = this.docsService.list.docs$.value;
     return this.getRecentDocIds()
       .map(id => docs.find(doc => doc.id === id))
-      .filter((d): d is DocRecord => !!d);
+      .filter(
+        (doc): doc is DocRecord =>
+          !!doc && !isHiddenSystemDocProperties(doc.properties$.value)
+      );
   }
 
   private getRecentDocIds() {

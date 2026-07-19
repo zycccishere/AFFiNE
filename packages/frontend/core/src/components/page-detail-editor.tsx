@@ -23,6 +23,13 @@ export type OnLoadEditor = (
 export interface PageDetailEditorProps {
   onLoad?: OnLoadEditor;
   readonly?: boolean;
+  /**
+   * Keep the normal document editor lifecycle and settings while omitting the
+   * document-owned chrome (title, properties, starter bar, and backlinks).
+   * The body and its trailing click-to-edit target remain unchanged.
+   * This is used by application-owned embedded document surfaces.
+   */
+  contentOnly?: boolean;
 }
 
 type DocMetaWithHeaderImage = {
@@ -32,6 +39,7 @@ type DocMetaWithHeaderImage = {
 export const PageDetailEditor = ({
   onLoad,
   readonly,
+  contentOnly,
 }: PageDetailEditorProps) => {
   const editor = useService(EditorService).editor;
   const mode = useLiveData(editor.mode$);
@@ -60,7 +68,7 @@ export const PageDetailEditor = ({
 
   return (
     <>
-      {docMeta?.headerImage && (
+      {!contentOnly && docMeta?.headerImage && (
         <img
           src={docMeta.headerImage}
           alt="Document header"
@@ -76,7 +84,7 @@ export const PageDetailEditor = ({
 
       <BlockSuiteEditor
         className={clsx(styles.editor, {
-          'full-screen': !isSharedMode && fullWidthLayout,
+          'full-screen': !contentOnly && !isSharedMode && fullWidthLayout,
           'is-public': isSharedMode,
         })}
         mode={mode}
@@ -84,6 +92,7 @@ export const PageDetailEditor = ({
         page={editor.doc.blockSuiteDoc}
         shared={isSharedMode}
         readonly={readonly}
+        contentOnly={contentOnly}
         onEditorReady={onLoad}
       />
     </>

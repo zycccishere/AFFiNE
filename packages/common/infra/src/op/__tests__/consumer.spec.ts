@@ -188,6 +188,66 @@ describe('op consumer', () => {
     `);
   });
 
+  it('should handle an observable from another runtime instance', async ctx => {
+    const source$ = new Observable<number>(observer => {
+      observer.next(7);
+      observer.complete();
+    });
+    const foreignObservable$ = {
+      lift: source$.lift.bind(source$),
+      pipe: source$.pipe.bind(source$),
+      subscribe: source$.subscribe.bind(source$),
+    } as Observable<number>;
+
+    expect(foreignObservable$).not.toBeInstanceOf(Observable);
+    ctx.consumer.register('any', () => foreignObservable$);
+
+    ctx.handlers.subscribe({
+      type: 'subscribe',
+      id: 'any:foreign-observable',
+      name: 'any',
+      payload: null,
+    });
+    await vi.advanceTimersToNextTimerAsync();
+
+    expect(ctx.postMessage.mock.calls.map(call => call[0])).toEqual([
+      {
+        type: 'next',
+        id: 'any:foreign-observable',
+        data: 7,
+      },
+      {
+        type: 'complete',
+        id: 'any:foreign-observable',
+      },
+    ]);
+  });
+
+  it('should handle a promise from another runtime instance', async ctx => {
+    const source = Promise.resolve(9);
+    const foreignPromise = {
+      // oxlint-disable-next-line unicorn/no-thenable -- models a cross-realm promise without sharing its constructor
+      then: source.then.bind(source),
+    } as Promise<number>;
+
+    expect(foreignPromise).not.toBeInstanceOf(Promise);
+    ctx.consumer.register('any', () => foreignPromise);
+
+    ctx.handlers.call({
+      type: 'call',
+      id: 'any:foreign-promise',
+      name: 'any',
+      payload: null,
+    });
+    await vi.advanceTimersToNextTimerAsync();
+
+    expect(ctx.postMessage.mock.lastCall?.[0]).toEqual({
+      type: 'return',
+      id: 'any:foreign-promise',
+      data: 9,
+    });
+  });
+
   it('should handle unsubscribe message', async ctx => {
     ctx.consumer.register('any', data => {
       return new Observable(observer => {

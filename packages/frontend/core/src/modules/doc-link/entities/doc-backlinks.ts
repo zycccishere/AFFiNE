@@ -11,7 +11,11 @@ import {
 } from '@toeverything/infra';
 import { tap } from 'rxjs';
 
-import type { DocService, DocsService } from '../../doc';
+import {
+  type DocService,
+  type DocsService,
+  isHiddenSystemDocProperties,
+} from '../../doc';
 import type { DocsSearchService } from '../../docs-search';
 import type { FeatureFlagService } from '../../feature-flag';
 import type { WorkspaceService } from '../../workspace';
@@ -42,10 +46,25 @@ export class DocBacklinks extends Entity {
 
   isLoading$ = new LiveData<boolean>(false);
   error$ = new LiveData<any>(undefined);
+  private metadataHydrated = false;
+
+  private async waitForMetadataHydration(signal: AbortSignal) {
+    if (this.metadataHydrated) return;
+    await Promise.all([
+      this.docsService.list.isLoaded$.waitFor(ready => ready, signal),
+      this.docsService.propertiesReady$.waitFor(ready => ready, signal),
+    ]);
+    this.metadataHydrated = true;
+  }
 
   revalidateFromCloud = effect(
     exhaustMapWithTrailing(() =>
-      fromPromise(async () => {
+      fromPromise(async signal => {
+        // Backlink search can return application-owned hidden documents before
+        // their local metadata is hydrated. Wait for the first authoritative
+        // catalog/property snapshot so those documents never flash as ordinary
+        // backlinks. Later reconnect pulses retain that trusted snapshot.
+        await this.waitForMetadataHydration(signal);
         const searchFromCloud =
           this.featureFlagService.flags.enable_battery_save_mode &&
           this.workspaceService.workspace.flavour !== 'local';
@@ -84,8 +103,14 @@ export class DocBacklinks extends Entity {
           }
         );
         return buckets.flatMap(bucket => {
-          const title =
-            this.docsService.list.doc$(bucket.key).value?.title$.value ?? '';
+          const sourceRecord = this.docsService.list.doc$(bucket.key).value;
+          if (
+            !sourceRecord ||
+            isHiddenSystemDocProperties(sourceRecord.properties$.value)
+          ) {
+            return [];
+          }
+          const title = sourceRecord?.title$.value ?? '';
 
           if (bucket.key === this.docService.doc.id) {
             // Ignore if it is a link to the current document.
@@ -154,4 +179,9 @@ export class DocBacklinks extends Entity {
       )
     )
   );
+
+  override dispose(): void {
+    this.revalidateFromCloud.unsubscribe();
+    super.dispose();
+  }
 }

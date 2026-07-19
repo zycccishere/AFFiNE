@@ -388,6 +388,42 @@ describe('AIChatRuntime', () => {
     expect(runtime.getSnapshot().messages).toEqual(fallbackSession.messages);
   });
 
+  test('closing the active tab aborts its in-flight local stream and resets status', async () => {
+    let requestSignal: AbortSignal | undefined;
+    const executeAction = vi.fn().mockImplementation((_id, options) => {
+      requestSignal = options.signal as AbortSignal;
+      return {
+        // Intentionally models an empty stream that completes only on abort.
+        async *[Symbol.asyncIterator]() {
+          yield* [];
+          await new Promise<void>(resolve => {
+            requestSignal?.addEventListener('abort', () => resolve(), {
+              once: true,
+            });
+          });
+        },
+      };
+    });
+    const request = createRequest({ executeAction });
+    const runtime = createRuntime(request);
+    await runtime.dispatch({
+      type: 'openSessionObject',
+      session: session({ sessionId: 'session-1', title: 'One' }),
+    });
+    await runtime.dispatch({
+      type: 'openSessionObject',
+      session: session({ sessionId: 'session-2', title: 'Two' }),
+    });
+    const sending = runtime.dispatch({ type: 'send', input: 'question' });
+    await waitUntil(() => expect(requestSignal).toBeDefined());
+
+    await runtime.dispatch({ type: 'closeTab', tabId: 'session-2' });
+    await sending;
+
+    expect(requestSignal?.aborted).toBe(true);
+    expect(runtime.getSnapshot().status).toBe('idle');
+  });
+
   test('refreshHistory keeps current doc sessions separate from recent sessions', async () => {
     const currentDoc = [session({ sessionId: 'doc-session' })];
     const recent = [session({ sessionId: 'recent-session', docId: null })];
@@ -673,6 +709,331 @@ describe('AIChatRuntime', () => {
     expect(request.executeAction).toHaveBeenCalledWith(
       'chat',
       expect.objectContaining({ retry: true, sessionId: 'session-1' })
+    );
+  });
+
+  test('same-runtime retry preserves the original model, effort, tools, attachments, and context', async () => {
+    const executeAction = vi
+      .fn()
+      .mockResolvedValueOnce(stream(['first']))
+      .mockResolvedValueOnce(stream(['retry']));
+    const request = createRequest({ executeAction });
+    const runtime = createRuntime(request);
+    await runtime.dispatch({ type: 'initialize' });
+    await runtime.dispatch({
+      type: 'addContextItem',
+      item: { kind: 'doc', docId: 'context-doc' },
+    });
+    const contexts = { selectedMarkdown: 'selected text' };
+    const toolsConfig = { searchWorkspace: false, readingDocs: true };
+
+    await runtime.dispatch({
+      type: 'send',
+      input: 'hello',
+      attachments: ['blob-1'],
+      contexts,
+      reasoning: true,
+      modelId: 'gpt-5.6-sol',
+      reasoningEffort: 'xhigh',
+      updateDocumentSafety: 'compatible',
+      toolsConfig,
+      isRootSession: true,
+    });
+    await runtime.dispatch({ type: 'retry', messageId: '' });
+
+    expect(executeAction).toHaveBeenNthCalledWith(
+      2,
+      'chat',
+      expect.objectContaining({
+        retry: true,
+        input: 'hello',
+        attachments: ['blob-1'],
+        contexts,
+        contextId: 'context-1',
+        reasoning: true,
+        modelId: 'gpt-5.6-sol',
+        reasoningEffort: 'xhigh',
+        updateDocumentSafety: 'compatible',
+        toolsConfig,
+        isRootSession: true,
+      })
+    );
+  });
+
+  test('same-runtime retry refuses to repeat a local replace_text write', async () => {
+    const executeAction = vi.fn().mockResolvedValue(
+      stream([
+        JSON.stringify({
+          type: 'tool-call',
+          toolCallId: 'replace-call',
+          toolName: 'replace_text',
+          args: { docId: 'doc-1' },
+          workspaceWriteAuthorized: true,
+        }),
+        JSON.stringify({
+          type: 'tool-result',
+          toolCallId: 'replace-call',
+          toolName: 'replace_text',
+          args: { docId: 'doc-1' },
+          result: { changed: 1 },
+        }),
+        'Updated the text.',
+      ])
+    );
+    const request = createRequest({ executeAction });
+    const runtime = createRuntime(request);
+    await runtime.dispatch({ type: 'initialize' });
+
+    await runtime.dispatch({ type: 'send', input: 'Replace the text.' });
+    await runtime.dispatch({ type: 'retry', messageId: '' });
+
+    expect(executeAction).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot().status).toBe('error');
+    expect(runtime.getSnapshot().error?.message).toContain(
+      'already changed the workspace'
+    );
+  });
+
+  test('same-runtime retry remains available when main blocked the write tool', async () => {
+    const executeAction = vi
+      .fn()
+      .mockResolvedValueOnce(
+        stream([
+          JSON.stringify({
+            type: 'tool-call',
+            toolCallId: 'blocked-update',
+            toolName: 'update_document',
+            args: { docId: 'doc-1' },
+            workspaceWriteAuthorized: false,
+          }),
+          JSON.stringify({
+            type: 'tool-result',
+            toolCallId: 'blocked-update',
+            toolName: 'update_document',
+            args: { docId: 'doc-1' },
+            result: { type: 'error', message: 'blocked' },
+          }),
+          'The update was blocked.',
+        ])
+      )
+      .mockResolvedValueOnce(stream(['retry answer']));
+    const request = createRequest({ executeAction });
+    const runtime = createRuntime(request);
+    await runtime.dispatch({ type: 'initialize' });
+
+    await runtime.dispatch({ type: 'send', input: 'Replace the page.' });
+    await runtime.dispatch({ type: 'retry', messageId: '' });
+
+    expect(executeAction).toHaveBeenCalledTimes(2);
+    expect(runtime.getSnapshot().status).toBe('success');
+    expect(runtime.getSnapshot().messages.at(-1)?.content).toBe('retry answer');
+  });
+
+  test('tool-result cannot downgrade a legacy write call to retryable', async () => {
+    const executeAction = vi.fn().mockResolvedValue(
+      stream([
+        JSON.stringify({
+          type: 'tool-call',
+          toolCallId: 'legacy-write',
+          toolName: 'update_document',
+          args: { docId: 'doc-1' },
+        }),
+        JSON.stringify({
+          type: 'tool-result',
+          toolCallId: 'legacy-write',
+          toolName: 'update_document',
+          workspaceWriteAuthorized: false,
+          result: { changed: true },
+        }),
+      ])
+    );
+    const request = createRequest({ executeAction });
+    const runtime = createRuntime(request);
+    await runtime.dispatch({ type: 'initialize' });
+
+    await runtime.dispatch({ type: 'send', input: 'Replace the page.' });
+    await runtime.dispatch({ type: 'retry', messageId: '' });
+
+    expect(executeAction).toHaveBeenCalledTimes(1);
+    expect(runtime.getSnapshot().error?.message).toContain(
+      'already changed the workspace'
+    );
+  });
+
+  test('restored workspace-write response keeps its text visible and refuses retry', async () => {
+    const request = createRequest();
+    const runtime = createRuntime(request);
+    await runtime.dispatch({
+      type: 'openSessionObject',
+      session: session({
+        messages: [
+          {
+            id: 'submission-1',
+            role: 'user',
+            content: 'replace the page',
+            createdAt: new Date().toISOString(),
+            attachments: null,
+            streamObjects: null,
+          },
+          {
+            id: 'local-write:submission-1:assistant',
+            role: 'assistant',
+            content: 'The page was replaced.',
+            createdAt: new Date().toISOString(),
+            attachments: null,
+            streamObjects: null,
+          },
+        ],
+      }),
+    });
+
+    await runtime.dispatch({ type: 'retry', messageId: '' });
+
+    expect(request.executeAction).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot().messages.at(-1)?.content).toBe(
+      'The page was replaced.'
+    );
+    expect(runtime.getSnapshot().status).toBe('error');
+    expect(runtime.getSnapshot().error?.message).toContain(
+      'already changed the workspace'
+    );
+  });
+
+  test('restored local response without in-memory context refuses retry', async () => {
+    const request = createRequest();
+    const runtime = createRuntime(request);
+    await runtime.dispatch({
+      type: 'openSessionObject',
+      session: session({
+        messages: [
+          {
+            id: 'submission-1',
+            role: 'user',
+            content: 'question',
+            createdAt: new Date().toISOString(),
+            attachments: null,
+            streamObjects: null,
+          },
+          {
+            id: 'local:submission-1:assistant',
+            role: 'assistant',
+            content: 'answer',
+            createdAt: new Date().toISOString(),
+            attachments: null,
+            streamObjects: null,
+          },
+        ],
+      }),
+    });
+
+    await runtime.dispatch({ type: 'retry', messageId: '' });
+
+    expect(request.executeAction).not.toHaveBeenCalled();
+    expect(runtime.getSnapshot().messages.at(-1)?.content).toBe('answer');
+    expect(runtime.getSnapshot().error?.message).toContain(
+      'restored from history'
+    );
+  });
+
+  test('restored context-free response retries with its stable persisted turn id', async () => {
+    const executeAction = vi.fn().mockResolvedValue(stream(['new answer']));
+    const request = createRequest({ executeAction });
+    const runtime = createRuntime(request);
+    await runtime.dispatch({
+      type: 'openSessionObject',
+      session: session({
+        messages: [
+          {
+            id: 'submission-1',
+            role: 'user',
+            content: 'question',
+            createdAt: new Date().toISOString(),
+            attachments: null,
+            streamObjects: null,
+          },
+          {
+            id: 'local-retry:stable-turn-1:assistant',
+            role: 'assistant',
+            content: 'old answer',
+            createdAt: new Date().toISOString(),
+            attachments: null,
+            streamObjects: null,
+            localRetryConfig: {
+              modelId: 'gpt-5.6-terra',
+              reasoningEffort: 'xhigh',
+              updateDocumentSafety: 'compatible',
+              toolsConfig: {
+                searchWorkspace: false,
+                readingDocs: true,
+              },
+            },
+          } as any,
+        ],
+      }),
+    });
+    await runtime.dispatch({ type: 'setModel', modelId: 'gpt-5.6-sol' });
+
+    await runtime.dispatch({ type: 'retry', messageId: '' });
+
+    expect(executeAction).toHaveBeenCalledWith(
+      'chat',
+      expect.objectContaining({
+        retry: true,
+        localTurnId: 'stable-turn-1',
+        docId: 'doc-1',
+        contextId: undefined,
+        reasoning: false,
+        toolsConfig: {
+          searchWorkspace: false,
+          readingDocs: true,
+        },
+        modelId: 'gpt-5.6-terra',
+        reasoningEffort: 'xhigh',
+        updateDocumentSafety: 'compatible',
+      })
+    );
+    expect(runtime.getSnapshot().messages.at(-1)?.content).toBe('new answer');
+    expect(runtime.getSnapshot().status).toBe('success');
+  });
+
+  test('legacy restored retry defaults document updates to strict instead of inheriting composer state', async () => {
+    const executeAction = vi.fn().mockResolvedValue(stream(['new answer']));
+    const request = createRequest({ executeAction });
+    const runtime = createRuntime(request);
+    await runtime.dispatch({
+      type: 'openSessionObject',
+      session: session({
+        messages: [
+          {
+            id: 'submission-1',
+            role: 'user',
+            content: 'question',
+            createdAt: new Date().toISOString(),
+            attachments: null,
+            streamObjects: null,
+          },
+          {
+            id: 'local-retry:legacy-turn:assistant',
+            role: 'assistant',
+            content: 'old answer',
+            createdAt: new Date().toISOString(),
+            attachments: null,
+            streamObjects: null,
+          },
+        ],
+      }),
+    });
+    await runtime.dispatch({ type: 'setModel', modelId: 'gpt-5.6-sol' });
+
+    await runtime.dispatch({ type: 'retry', messageId: '' });
+
+    expect(executeAction).toHaveBeenCalledWith(
+      'chat',
+      expect.objectContaining({
+        localTurnId: 'legacy-turn',
+        modelId: undefined,
+        updateDocumentSafety: 'strict',
+      })
     );
   });
 

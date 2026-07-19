@@ -1,5 +1,6 @@
 import { IconButton, MenuItem, MenuSeparator, toast } from '@affine/component';
 import { usePageHelper } from '@affine/core/blocksuite/block-suite-page-list/utils';
+import { useAsyncCallback } from '@affine/core/components/hooks/affine-async-hooks';
 import { IsFavoriteIcon } from '@affine/core/components/pure/icons';
 import { DocsService } from '@affine/core/modules/doc';
 import { FavoriteService } from '@affine/core/modules/favorite';
@@ -10,6 +11,7 @@ import { useI18n } from '@affine/i18n';
 import { track } from '@affine/track';
 import {
   DeleteIcon,
+  JournalIcon,
   OpenInNewIcon,
   PlusIcon,
   SplitViewIcon,
@@ -55,8 +57,11 @@ export const useNavigationPanelTagNodeOperations = (
     }
   }, [createPage, openNodeCollapsed, tagRecord]);
 
-  const handleMoveToTrash = useCallback(() => {
-    tagService.tagList.deleteTag(tagId);
+  const handleMoveToTrash = useAsyncCallback(async () => {
+    if (!(await tagService.tagList.deleteTag(tagId))) {
+      toast('Tag could not be deleted. Please try again.');
+      return;
+    }
     track.$.navigationPanel.organize.deleteOrganizeItem({ type: 'tag' });
     toast(t['com.affine.tags.delete-tags.toast']());
   }, [t, tagId, tagService.tagList]);
@@ -66,6 +71,12 @@ export const useNavigationPanelTagNodeOperations = (
       at: 'beside',
     });
     track.$.navigationPanel.organize.openInSplitView({ type: 'tag' });
+  }, [tagId, workbenchService]);
+
+  const handleOpenJournal = useCallback(() => {
+    workbenchService.workbench.open(
+      `/tag/${encodeURIComponent(tagId)}/journal`
+    );
   }, [tagId, workbenchService]);
 
   const handleToggleFavoriteTag = useCallback(() => {
@@ -96,6 +107,14 @@ export const useNavigationPanelTagNodeOperations = (
           >
             <PlusIcon />
           </IconButton>
+        ),
+      },
+      {
+        index: 40,
+        view: (
+          <MenuItem prefixIcon={<JournalIcon />} onClick={handleOpenJournal}>
+            Open Journal
+          </MenuItem>
         ),
       },
       {
@@ -156,6 +175,7 @@ export const useNavigationPanelTagNodeOperations = (
       favorite,
       handleMoveToTrash,
       handleNewDoc,
+      handleOpenJournal,
       handleOpenInNewTab,
       handleOpenInSplitView,
       handleToggleFavoriteTag,

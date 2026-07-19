@@ -9,6 +9,7 @@ import {
   linkDeltaToHtmlAdapterMatcher,
   linkDeltaToMarkdownAdapterMatcher,
   markdownLinkToDeltaMatcher,
+  markdownLocalFileImageToDeltaMatcher,
   notionHtmlLinkElementToDeltaMatcher,
 } from './adapters';
 
@@ -19,6 +20,7 @@ export class LinkStoreExtension extends StoreExtensionProvider {
     super.setup(context);
     context.register(linkDeltaMarkdownAdapterMatch);
     context.register(linkDeltaToMarkdownAdapterMatcher);
+    context.register(markdownLocalFileImageToDeltaMatcher);
     context.register(notionHtmlLinkElementToDeltaMatcher);
     context.register(markdownLinkToDeltaMatcher);
     context.register(htmlLinkElementToDeltaMatcher);

@@ -59,7 +59,6 @@ jobs:
       DEBUG: 'affine:*,napi:*'
       APP_NAME: affine
       MACOSX_DEPLOYMENT_TARGET: '12.0'
-      SKIP_GENERATE_ASSETS: 1
       APPLE_ID: ${{ secrets.APPLE_ID }}
       APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
       APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -85,6 +84,12 @@ jobs:
           nmHoistingLimits: workspaces
           enableScripts: ${{ inputs.enable_scripts }}
 
+      - name: Restore source-controlled Yarn configuration
+        shell: bash
+        run: |
+          git restore --source=HEAD --worktree -- .yarnrc.yml
+          git diff --exit-code -- .yarnrc.yml
+
       - name: Build AFFiNE native
         uses: ./.github/actions/build-rust
         with:
@@ -97,7 +102,14 @@ jobs:
           path: packages/frontend/apps/electron/resources/web-static
 
       - name: Build Desktop Layers
-        run: yarn affine @affine/electron build
+        run: |
+          node -e "require('node:fs').rmSync('packages/frontend/apps/electron/dist',{recursive:true,force:true})"
+          yarn affine @affine/electron build
+
+      - name: Record Electron producer receipt
+        run: >-
+          node packages/frontend/apps/electron/scripts/build-provenance.ts
+          record-electron
 
       - name: Signing By Apple Developer ID
         if: ${{ inputs.platform == 'darwin' && inputs.apple_codesign }}

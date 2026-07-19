@@ -25,7 +25,10 @@ export const toggleLink: Command = (ctx, next) => {
 
   const format = inlineEditor.getFormat(targetInlineRange);
   if (format.link) {
-    inlineEditor.formatText(targetInlineRange, { link: null });
+    inlineEditor.formatText(targetInlineRange, {
+      link: null,
+      localFileMode: null,
+    });
     return next();
   }
 

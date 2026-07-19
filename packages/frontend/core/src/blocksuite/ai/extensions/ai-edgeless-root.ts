@@ -2,7 +2,6 @@ import { LifeCycleWatcher } from '@blocksuite/affine/std';
 
 import { buildAIPanelConfig } from '../ai-panel';
 import { setupEdgelessCopilot } from '../entries/edgeless/index';
-import { setupSpaceAIEntry } from '../entries/space/setup-space';
 import { AffineAIPanelWidget } from '../widgets/ai-panel/ai-panel';
 import { EdgelessCopilotWidget } from '../widgets/edgeless-copilot';
 
@@ -21,7 +20,6 @@ export function getAIEdgelessRootWatcher() {
         if (component instanceof AffineAIPanelWidget) {
           component.style.width = '430px';
           component.config = buildAIPanelConfig(component);
-          setupSpaceAIEntry(component);
         }
 
         if (component instanceof EdgelessCopilotWidget) {

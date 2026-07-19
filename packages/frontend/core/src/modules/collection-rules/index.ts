@@ -15,6 +15,7 @@ import { DocPrimaryModeFilterProvider } from './impls/filters/doc-primary-mode';
 import { EdgelessThemeFilterProvider } from './impls/filters/edgeless-theme';
 import { EmptyJournalFilterProvider } from './impls/filters/empty-journal';
 import { FavoriteFilterProvider } from './impls/filters/favorite';
+import { HiddenSystemDocFilterProvider } from './impls/filters/hidden-system-doc';
 import { IntegrationTypeFilterProvider } from './impls/filters/integration-type';
 import { JournalFilterProvider } from './impls/filters/journal';
 import { NumberPropertyFilterProvider } from './impls/filters/number';
@@ -143,6 +144,11 @@ export function configureCollectionRulesModule(framework: Framework) {
     .impl(FilterProvider('system:empty-journal'), EmptyJournalFilterProvider, [
       DocsService,
     ])
+    .impl(
+      FilterProvider('system:hidden-system-doc'),
+      HiddenSystemDocFilterProvider,
+      [DocsService]
+    )
     .impl(FilterProvider('system:favorite'), FavoriteFilterProvider, [
       FavoriteService,
       DocsService,

@@ -6,6 +6,7 @@ import { globalStateStorage } from './shared-storage/storage';
 
 const beforeAppQuitRegistry: (() => void)[] = [];
 const beforeTabCloseRegistry: ((tabId: string) => void)[] = [];
+let appQuitCleanupStarted = false;
 
 export function beforeAppQuit(fn: () => void) {
   beforeAppQuitRegistry.push(fn);
@@ -16,7 +17,14 @@ export function beforeTabClose(fn: (tabId: string) => void) {
 }
 
 app.on('before-quit', () => {
-  beforeAppQuitRegistry.forEach(fn => {
+  // Destroying the main and hidden macOS windows can emit `window-all-closed`,
+  // which calls `app.quit()` again while the first quit is still in progress.
+  // Native resources and subscriptions must only be disposed once.
+  if (appQuitCleanupStarted) return;
+  appQuitCleanupStarted = true;
+
+  const cleanupCallbacks = beforeAppQuitRegistry.splice(0);
+  cleanupCallbacks.forEach(fn => {
     // some cleanup functions might throw on quit and crash the app
     try {
       fn();

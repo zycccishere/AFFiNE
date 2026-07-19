@@ -10,6 +10,10 @@ export const workbenchRoutes = [
     lazy: () => import('./pages/workspace/all-page/all-page'),
   },
   {
+    path: '/todos',
+    lazy: () => import('./pages/workspace/todos'),
+  },
+  {
     path: '/collection',
     lazy: () => import('./pages/workspace/all-collection'),
   },
@@ -24,6 +28,10 @@ export const workbenchRoutes = [
   {
     path: '/tag/:tagId',
     lazy: () => import('./pages/workspace/tag'),
+  },
+  {
+    path: '/tag/:tagId/journal',
+    lazy: () => import('./pages/workspace/tag-journal'),
   },
   {
     path: '/trash',

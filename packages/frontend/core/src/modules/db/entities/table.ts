@@ -29,6 +29,38 @@ export class WorkspaceDBTable<
     false
   );
 
+  /**
+   * Unlike `isReady$`, this also becomes true for a valid empty table after
+   * its local snapshot has been read. Use this before the first write.
+   */
+  isLoaded$ = LiveData.from(
+    this.workspaceService.workspace.engine.doc
+      .docState$(this.props.storageDocId)
+      .pipe(
+        map(docState => docState.loaded),
+        distinctUntilChanged()
+      ),
+    false
+  );
+
+  /** The initial local load and current remote synchronization are complete. */
+  isSynchronized$ = LiveData.from(
+    this.workspaceService.workspace.engine.doc
+      .docState$(this.props.storageDocId)
+      .pipe(
+        map(
+          docState =>
+            docState.loaded &&
+            !docState.updating &&
+            docState.synced &&
+            !docState.syncing &&
+            docState.syncErrorMessage === null
+        ),
+        distinctUntilChanged()
+      ),
+    false
+  );
+
   isSyncing$ = LiveData.from(
     this.workspaceService.workspace.engine.doc
       .docState$(this.props.storageDocId)

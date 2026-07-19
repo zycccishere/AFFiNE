@@ -24,6 +24,7 @@ import { AllDocSidebarTabs } from '../layouts/all-doc-sidebar-tabs';
 import { EmptyPageList } from '../page-list-empty';
 import { TagDetailHeader } from './header';
 import * as styles from './index.css';
+import { TagJournalCard } from './journal-card';
 import { TagListHeader } from './list-header';
 
 export const TagDetail = ({ tagId }: { tagId?: string }) => {
@@ -81,6 +82,12 @@ export const TagDetail = ({ tagId }: { tagId?: string }) => {
             value: 'false',
           },
           {
+            type: 'system',
+            key: 'hidden-system-doc',
+            method: 'is',
+            value: 'false',
+          },
+          {
             type: 'property',
             key: 'tags',
             method: 'include-all',
@@ -133,6 +140,7 @@ export const TagDetail = ({ tagId }: { tagId?: string }) => {
       <ViewBody>
         <div className={styles.body}>
           <TagListHeader tag={currentTag} />
+          <TagJournalCard tag={currentTag} />
           <div className={styles.scrollArea}>
             {isEmpty ? (
               <EmptyPageList type="all" tagId={tagId} />

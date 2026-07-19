@@ -18,7 +18,7 @@ if (isDev) {
   protocol = 'affine-dev';
 }
 
-export function setupDeepLink(app: App) {
+export function setupDeepLink(app: App, windowStartupReady: Promise<void>) {
   if (process.defaultApp) {
     if (process.argv.length >= 2) {
       app.setAsDefaultProtocolClient(protocol, process.execPath, [
@@ -35,7 +35,7 @@ export function setupDeepLink(app: App) {
       event.preventDefault();
       app
         .whenReady()
-        .then(() => handleAffineUrl(url))
+        .then(() => handleAffineUrl(url, windowStartupReady))
         .catch(e => {
           logger.error('failed to handle affine url', e);
         });
@@ -44,7 +44,8 @@ export function setupDeepLink(app: App) {
 
   // on windows & linux, we need to listen for the second-instance event
   app.on('second-instance', (event, commandLine) => {
-    getMainWindow()
+    windowStartupReady
+      .then(() => getMainWindow())
       .then(window => {
         if (!window) {
           logger.error('main window is not ready');
@@ -54,7 +55,7 @@ export function setupDeepLink(app: App) {
         const url = commandLine.pop();
         if (url?.startsWith(`${protocol}://`)) {
           event.preventDefault();
-          handleAffineUrl(url).catch(e => {
+          handleAffineUrl(url, windowStartupReady).catch(e => {
             logger.error('failed to handle affine url', e);
           });
         }
@@ -68,14 +69,15 @@ export function setupDeepLink(app: App) {
     const url = process.argv.at(-1);
     logger.log('url from argv', process.argv, url);
     if (url?.startsWith(`${protocol}://`)) {
-      handleAffineUrl(url).catch(e => {
+      handleAffineUrl(url, windowStartupReady).catch(e => {
         logger.error('failed to handle affine url', e);
       });
     }
   });
 }
 
-async function handleAffineUrl(url: string) {
+async function handleAffineUrl(url: string, windowStartupReady: Promise<void>) {
+  await windowStartupReady;
   await showMainWindow();
 
   logger.info('open affine url', url);

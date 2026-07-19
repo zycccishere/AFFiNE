@@ -24,6 +24,7 @@ import { logger } from './logger';
 import { openExternalSafely } from './security/open-external';
 
 const HELPER_PROCESS_PATH = path.join(__dirname, './helper.js');
+const HELPER_PROCESS_SPAWN_TIMEOUT = 10_000;
 
 const isDev = process.env.NODE_ENV === 'development';
 
@@ -61,15 +62,64 @@ class HelperProcessManager {
       serviceName: 'affine-helper',
     });
     this.#process = helperProcess;
+    const clearInstanceIfCurrent = () => {
+      if (HelperProcessManager._instance === this) {
+        HelperProcessManager._instance = null;
+      }
+    };
     this.ready = new Promise((resolve, reject) => {
+      let settled = false;
+      const timeout = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        clearInstanceIfCurrent();
+        try {
+          helperProcess.kill();
+        } catch {
+          // The process may already have disappeared. The timeout remains the
+          // authoritative startup failure either way.
+        }
+        reject(new Error('AFFiNE helper process spawn timed out.'));
+      }, HELPER_PROCESS_SPAWN_TIMEOUT);
+      timeout.unref?.();
+
+      const rejectBeforeSpawn = (error: Error, terminate = false) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timeout);
+        clearInstanceIfCurrent();
+        if (terminate) {
+          try {
+            helperProcess.kill();
+          } catch {
+            // A failed child may already be gone.
+          }
+        }
+        reject(error);
+      };
+
       helperProcess.once('spawn', () => {
+        if (settled) return;
         try {
           logger.info('[helper] forked', helperProcess.pid);
+          settled = true;
+          clearTimeout(timeout);
           resolve();
         } catch (err) {
           logger.error('[helper] connectMain error', err);
-          reject(err);
+          rejectBeforeSpawn(
+            err instanceof Error ? err : new Error(String(err))
+          );
         }
+      });
+
+      helperProcess.on('exit', code => {
+        rejectBeforeSpawn(
+          new Error(`AFFiNE helper process exited before spawn (${code}).`)
+        );
+      });
+      helperProcess.on('error', err => {
+        rejectBeforeSpawn(new Error(err), true);
       });
     });
 
@@ -79,12 +129,12 @@ class HelperProcessManager {
 
     this.#process.on('exit', code => {
       logger.error('[helper] process exited', { code });
-      HelperProcessManager._instance = null;
+      clearInstanceIfCurrent();
     });
 
     this.#process.on('error', err => {
       logger.error('[helper] process error', err);
-      HelperProcessManager._instance = null;
+      clearInstanceIfCurrent();
     });
   }
 

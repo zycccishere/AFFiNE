@@ -1,4 +1,4 @@
-import type { Text } from '@blocksuite/store';
+import type { Store, Text } from '@blocksuite/store';
 import {
   BlockModel,
   BlockSchemaExtension,
@@ -16,6 +16,16 @@ export type ListProps = {
   text: Text;
   textAlign?: TextAlign;
   checked: boolean;
+  /** Calendar-only due date. This is intentionally not a timestamp. */
+  dueDate?: string;
+  /** Exact due instant in epoch milliseconds. Mutually exclusive with dueDate. */
+  dueAt?: number;
+  /** CRDT conflict discriminator for the two mutually exclusive due modes. */
+  dueKind?: 'date' | 'instant';
+  /** IANA timezone used when the exact due instant was chosen. */
+  dueTimezone?: string;
+  /** Epoch milliseconds when a todo was completed. */
+  completedAt?: number;
   collapsed: boolean;
   order: number | null;
   comments?: Record<string, boolean>;
@@ -29,6 +39,11 @@ export const ListBlockSchema = defineBlockSchema({
       text: internal.Text(),
       textAlign: undefined,
       checked: false,
+      dueDate: undefined,
+      dueAt: undefined,
+      dueKind: undefined,
+      dueTimezone: undefined,
+      completedAt: undefined,
       collapsed: false,
 
       // number type only for numbered list
@@ -57,3 +72,41 @@ export const ListBlockSchema = defineBlockSchema({
 export const ListBlockSchemaExtension = BlockSchemaExtension(ListBlockSchema);
 
 export class ListBlockModel extends BlockModel<ListProps> {}
+
+/**
+ * Calculates the checked/completion metadata for a todo transition. Use
+ * `updateTodoChecked` to persist it because reopening must delete the optional
+ * Yjs property rather than pass `undefined` through `updateBlock`.
+ */
+export function getTodoCheckedProps(
+  props: Pick<ListProps, 'checked' | 'completedAt'>,
+  checked: boolean,
+  now = Date.now()
+): Pick<ListProps, 'checked' | 'completedAt'> {
+  return {
+    checked,
+    completedAt: checked
+      ? props.checked && props.completedAt !== undefined
+        ? props.completedAt
+        : now
+      : undefined,
+  };
+}
+
+/** Commit checked and completedAt atomically, including deletion on reopen. */
+export function updateTodoChecked(
+  store: Store,
+  model: ListBlockModel,
+  checked: boolean,
+  now = Date.now()
+) {
+  const next = getTodoCheckedProps(model.props, checked, now);
+  store.updateBlock(model, () => {
+    model.props.checked = next.checked;
+    if (next.completedAt === undefined) {
+      model.yBlock.delete('prop:completedAt');
+    } else {
+      model.props.completedAt = next.completedAt;
+    }
+  });
+}

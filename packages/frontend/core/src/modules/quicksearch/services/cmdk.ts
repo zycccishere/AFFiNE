@@ -31,7 +31,9 @@ export class CMDKQuickSearchService extends Service {
           this.framework.createEntity(CollectionsQuickSearchSession),
           this.framework.createEntity(CommandsQuickSearchSession),
           this.framework.createEntity(CreationQuickSearchSession),
-          this.framework.createEntity(DocsQuickSearchSession),
+          this.framework.createEntity(DocsQuickSearchSession, {
+            includeTagJournal: true,
+          }),
           this.framework.createEntity(LinksQuickSearchSession),
           this.framework.createEntity(TagsQuickSearchSession),
         ],
@@ -62,6 +64,7 @@ export class CMDKQuickSearchService extends Service {
             const doc: {
               docId?: string;
               blockId?: string;
+              tagJournalHref?: string;
             } = result.payload;
 
             if (!doc.docId) {
@@ -71,6 +74,13 @@ export class CMDKQuickSearchService extends Service {
             result.source === 'recent-doc' && track.$.cmdk.recent.recentDocs();
             result.source === 'docs' &&
               track.$.cmdk.results.searchResultsDocs();
+
+            if (doc.tagJournalHref) {
+              this.workbenchService.workbench.open(doc.tagJournalHref, {
+                at: 'active',
+              });
+              return;
+            }
 
             const options: { docId: string; blockIds?: string[] } = {
               docId: doc.docId,

@@ -60,6 +60,7 @@ import {
 } from './storage';
 import { configureSystemFontFamilyModule } from './system-font-family';
 import { configureTagModule } from './tag';
+import { configureTagJournalModule } from './tag-journal';
 import { configureTelemetryModule } from './telemetry';
 import { configureTemplateDocModule } from './template-doc';
 import { configureAppThemeModule } from './theme';
@@ -69,6 +70,7 @@ import { configureUserspaceModule } from './userspace';
 import { configureWorkspaceModule } from './workspace';
 import { configureIndexerEmbeddingModule } from './workspace-indexer-embedding';
 import { configureWorkspacePropertyModule } from './workspace-property';
+import { configureWorkspaceTodosModule } from './workspace-todos';
 
 export function configureCommonModules(framework: Framework) {
   configureI18nModule(framework);
@@ -83,6 +85,7 @@ export function configureCommonModules(framework: Framework) {
   configureCollectionModule(framework);
   configureNavigationModule(framework);
   configureTagModule(framework);
+  configureTagJournalModule(framework);
   configureCloudModule(framework);
   configureQuotaModule(framework);
   configurePermissionsModule(framework);
@@ -136,4 +139,5 @@ export function configureCommonModules(framework: Framework) {
   configureDocSummaryModule(framework);
   configurePaywallModule(framework);
   configureIconPickerModule(framework);
+  configureWorkspaceTodosModule(framework);
 }

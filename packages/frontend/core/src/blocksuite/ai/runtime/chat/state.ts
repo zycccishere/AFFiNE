@@ -1,6 +1,9 @@
 import type { AIToolsConfig } from '@affine/core/modules/ai-button';
 import type { CopilotChatHistoryFragment } from '@affine/graphql';
 
+export type AIReasoningEffort = 'low' | 'medium' | 'high' | 'xhigh';
+export type AIUpdateDocumentSafety = 'strict' | 'compatible' | 'unrestricted';
+
 export type AIChatScope =
   | {
       kind: 'doc';
@@ -41,6 +44,13 @@ export type AIChatMessage = {
   content: string;
   createdAt: string;
   streamObjects?: unknown[];
+  /** Immutable local request settings used only for a safe restored retry. */
+  localRetryConfig?: {
+    modelId?: string;
+    reasoningEffort?: AIReasoningEffort;
+    updateDocumentSafety?: AIUpdateDocumentSafety;
+    toolsConfig?: AIToolsConfig;
+  };
   attachments?: string[];
   userId?: string;
   userName?: string;
@@ -135,6 +145,8 @@ export type AIChatComposerState = {
   attachments: (string | Blob | File)[];
   context: AIChatContextState;
   reasoning: boolean;
+  reasoningEffort?: AIReasoningEffort;
+  updateDocumentSafety?: AIUpdateDocumentSafety;
   toolsConfig?: AIToolsConfig;
   modelId?: string;
 };

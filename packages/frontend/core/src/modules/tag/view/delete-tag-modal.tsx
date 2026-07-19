@@ -4,6 +4,7 @@ import { useLiveData, useService } from '@toeverything/infra';
 import { useCallback } from 'react';
 
 import { TagService } from '../service/tag';
+import { deleteTagsOnce } from './delete-tags';
 
 /**
  * Show a confirm modal AND delete the tags
@@ -21,24 +22,39 @@ export const useDeleteTagConfirmModal = () => {
       const { resolve, promise } = Promise.withResolvers<boolean>();
       const tagToDelete = tags.find(tag => tagIdsToDelete.includes(tag.id));
       const tagName = tagToDelete?.value$.value;
-      const handleClose = (state: boolean) => {
-        if (!closed) {
-          closed = true;
-          resolve(state);
+      const handleCancel = () => {
+        if (closed) return;
+        closed = true;
+        resolve(false);
+      };
+      const handleConfirm = async () => {
+        if (closed) return;
+        closed = true;
 
-          if (state) {
-            tagIdsToDelete.forEach(tagId => {
-              tagService.tagList.deleteTag(tagId);
-            });
-            toast(
-              tagIdsToDelete.length > 1
-                ? t['com.affine.delete-tags.count']({
-                    count: tagIdsToDelete.length,
-                  })
-                : t['com.affine.tags.delete-tags.toast']()
-            );
-          }
+        const result = await deleteTagsOnce(
+          tagIdsToDelete,
+          tagService.tagList.deleteTag.bind(tagService.tagList)
+        );
+        if (result.status === 'success') {
+          toast(
+            result.requestedTagIds.length > 1
+              ? t['com.affine.delete-tags.count']({
+                  count: result.deletedTagIds.length,
+                })
+              : t['com.affine.tags.delete-tags.toast']()
+          );
+        } else if (result.status === 'partial') {
+          toast(
+            `${result.deletedTagIds.length} tag${result.deletedTagIds.length === 1 ? '' : 's'} deleted; ${result.failedTagIds.length} could not be deleted.`
+          );
+        } else {
+          toast(
+            result.requestedTagIds.length === 1
+              ? 'Tag could not be deleted. Please try again.'
+              : 'No tags were deleted. Please try again.'
+          );
         }
+        resolve(result.status === 'success');
       };
       openConfirmModal({
         title: t['com.affine.delete-tags.confirm.title'](),
@@ -58,14 +74,14 @@ export const useDeleteTagConfirmModal = () => {
         confirmButtonOptions: {
           variant: 'error',
         },
-        onConfirm: () => {
-          handleClose(true);
+        onConfirm: async () => {
+          await handleConfirm();
         },
         onCancel: () => {
-          handleClose(false);
+          handleCancel();
         },
-        onOpenChange: state => {
-          handleClose(state);
+        onOpenChange: open => {
+          if (!open) handleCancel();
         },
       });
       return promise;

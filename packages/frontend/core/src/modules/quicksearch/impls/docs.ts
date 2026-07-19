@@ -8,26 +8,44 @@ import {
   onStart,
 } from '@toeverything/infra';
 import { truncate } from 'lodash-es';
-import { catchError, EMPTY, map, of, switchMap, tap, throttleTime } from 'rxjs';
+import {
+  catchError,
+  combineLatest,
+  EMPTY,
+  map,
+  of,
+  switchMap,
+  tap,
+  throttleTime,
+} from 'rxjs';
 
 import type { WorkspaceServerService } from '../../cloud';
-import type { DocRecord, DocsService } from '../../doc';
+import {
+  type DocRecord,
+  type DocsService,
+  isHiddenSystemDocProperties,
+} from '../../doc';
 import type { DocDisplayMetaService } from '../../doc-display-meta';
 import type { DocsSearchService } from '../../docs-search';
 import type { FeatureFlagService } from '../../feature-flag';
+import type { GuardService } from '../../permissions';
+import type { TagService } from '../../tag';
+import type { TagJournalSectionService } from '../../tag-journal';
 import type { WorkspaceService } from '../../workspace';
 import type { QuickSearchSession } from '../providers/quick-search-provider';
 import type { QuickSearchItem } from '../types/item';
+import { mergeRemoteAndLocalTagJournalDocs } from './docs-merge';
 
 interface DocsPayload {
   docId: string;
   title?: string;
   blockId?: string | undefined;
   blockContent?: string | undefined;
+  tagJournalHref?: string;
 }
 
 export class DocsQuickSearchSession
-  extends Entity
+  extends Entity<{ includeTagJournal: boolean }>
   implements QuickSearchSession<'docs', DocsPayload>
 {
   constructor(
@@ -36,7 +54,10 @@ export class DocsQuickSearchSession
     private readonly docsSearchService: DocsSearchService,
     private readonly docsService: DocsService,
     private readonly docDisplayMetaService: DocDisplayMetaService,
-    private readonly featureFlagService: FeatureFlagService
+    private readonly featureFlagService: FeatureFlagService,
+    private readonly tagService: TagService,
+    private readonly tagJournalService: TagJournalSectionService,
+    private readonly guardService: GuardService
   ) {
     super();
   }
@@ -48,6 +69,20 @@ export class DocsQuickSearchSession
 
   private readonly isEnableBatterySaveMode = () =>
     this.featureFlagService.flags.enable_battery_save_mode.value;
+
+  private readonly isActiveTagJournalDoc = (docId: string) => {
+    const record = this.docsService.list.doc$(docId).value;
+    return (
+      !!record &&
+      isHiddenSystemDocProperties(record.properties$.value) &&
+      (this.workspaceService.workspace.flavour === 'local' ||
+        this.guardService.can$('Doc_Read', docId).value === true) &&
+      this.tagJournalService.isActiveContentSource(
+        docId,
+        record.properties$.value
+      )
+    );
+  };
 
   private readonly isIndexerLoading$ = this.docsSearchService.indexerState$.map(
     ({ completed }) => {
@@ -113,28 +148,47 @@ export class DocsQuickSearchSession
           this.searchLocally || !this.isSupportServerIndexer()
             ? 'local'
             : 'remote';
+        const remoteSearch$ = this.docsSearchService.search$(query, 'remote');
+        const localSearch$ = this.docsSearchService.search$(query, 'local');
+        const tolerantRemoteSearch$ = remoteSearch$.pipe(
+          map(docs => ({ docs, failed: false as const })),
+          catchError(() => of({ docs: [], failed: true as const }))
+        );
+        const tolerantLocalSearch$ = localSearch$.pipe(
+          catchError(() => of([]))
+        );
         const search$ = preferRemote
-          ? this.docsSearchService.search$(query, 'remote').pipe(
-              switchMap(docs => {
-                if (docs.length > 0) {
-                  return of({ docs, useLocalLabel: false });
-                }
-                return this.docsSearchService.search$(query, 'local').pipe(
-                  map(localDocs => ({
-                    docs: localDocs,
-                    useLocalLabel: true,
-                  }))
-                );
-              }),
-              catchError(() =>
-                this.docsSearchService.search$(query, 'local').pipe(
-                  map(localDocs => ({
-                    docs: localDocs,
-                    useLocalLabel: true,
-                  }))
+          ? this.props.includeTagJournal
+            ? combineLatest([tolerantRemoteSearch$, tolerantLocalSearch$]).pipe(
+                map(([remote, localDocs]) =>
+                  mergeRemoteAndLocalTagJournalDocs(
+                    remote,
+                    localDocs,
+                    this.isActiveTagJournalDoc
+                  )
                 )
               )
-            )
+            : remoteSearch$.pipe(
+                switchMap(docs => {
+                  if (docs.length > 0) {
+                    return of({ docs, useLocalLabel: false });
+                  }
+                  return localSearch$.pipe(
+                    map(localDocs => ({
+                      docs: localDocs,
+                      useLocalLabel: true,
+                    }))
+                  );
+                }),
+                catchError(() =>
+                  localSearch$.pipe(
+                    map(localDocs => ({
+                      docs: localDocs,
+                      useLocalLabel: true,
+                    }))
+                  )
+                )
+              )
           : this.docsSearchService.search$(query, preferMode).pipe(
               map(docs => ({
                 docs,
@@ -152,7 +206,34 @@ export class DocsQuickSearchSession
               .filter(
                 (props): props is [(typeof props)[0], DocRecord] => !!props[1]
               )
-              .map(([doc, docRecord]) => {
+              .flatMap(([doc, docRecord]) => {
+                const properties = docRecord.properties$.value;
+                const hidden = isHiddenSystemDocProperties(properties);
+                let tagJournalHref: string | undefined;
+                let logicalTitle: string | undefined;
+                if (hidden) {
+                  if (
+                    !this.props.includeTagJournal ||
+                    !this.isActiveTagJournalDoc(docRecord.id)
+                  ) {
+                    return [];
+                  }
+                  const tagId = properties.ownerTagId;
+                  const dateKey = properties.journalDate;
+                  if (
+                    typeof tagId !== 'string' ||
+                    typeof dateKey !== 'string'
+                  ) {
+                    return [];
+                  }
+                  const tag = this.tagService.tagList.tagByTagId$(tagId).value;
+                  if (!tag) return [];
+                  logicalTitle = `#${tag.value$.value || 'Untitled tag'} · ${dateKey}`;
+                  const blockQuery = doc.blockId
+                    ? `&blockId=${encodeURIComponent(doc.blockId)}`
+                    : '';
+                  tagJournalHref = `/tag/${encodeURIComponent(tagId)}/journal?date=${encodeURIComponent(dateKey)}${blockQuery}`;
+                }
                 const { title, icon, updatedDate } =
                   this.docDisplayMetaService.getDocDisplayMeta(docRecord);
                 return {
@@ -169,13 +250,13 @@ export class DocsQuickSearchSession
                     score: 5,
                   },
                   label: {
-                    title: title,
+                    title: logicalTitle ?? title,
                     subTitle: doc.blockContent,
                   },
                   score: doc.score,
                   icon,
                   timestamp: updatedDate,
-                  payload: doc,
+                  payload: { ...doc, tagJournalHref },
                 } as QuickSearchItem<'docs', DocsPayload>;
               });
             return { items, useLocalLabel };

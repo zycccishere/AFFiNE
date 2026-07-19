@@ -77,6 +77,7 @@ export const EditorChatPanel = ({
   const graphqlService = useService(GraphQLService);
   const eventSourceService = useService(EventSourceService);
   const nbstoreService = useService(NbstoreService);
+  const serverService = useService(ServerService);
   const workbench = useService(WorkbenchService).workbench;
   const t = useI18n();
 
@@ -93,6 +94,8 @@ export const EditorChatPanel = ({
     searchMenuConfig,
     reasoningConfig,
     playgroundConfig,
+    localWorkspaceContextProvider,
+    localWorkspaceToolExecutor,
   } = useAIChatConfig();
   const playgroundVisible = useSignalValue(playgroundConfig.visible) ?? false;
 
@@ -111,9 +114,19 @@ export const EditorChatPanel = ({
       createAIRequestService(
         graphqlService.gql,
         eventSourceService.eventSource,
-        nbstoreService.realtime
+        nbstoreService.realtime,
+        serverService.server.baseUrl,
+        localWorkspaceContextProvider,
+        localWorkspaceToolExecutor
       ),
-    [eventSourceService.eventSource, graphqlService.gql, nbstoreService]
+    [
+      eventSourceService.eventSource,
+      graphqlService.gql,
+      localWorkspaceContextProvider,
+      localWorkspaceToolExecutor,
+      nbstoreService,
+      serverService,
+    ]
   );
 
   const [pendingSessionId] = useState(() => {

@@ -116,10 +116,10 @@ export class DesktopApiService extends Service {
   private setupAuthRequestEvent() {
     this.events.ui.onAuthenticationRequest(({ method, payload, server }) => {
       (async () => {
-        if (!(await this.api.handler.ui.isActiveTab())) {
-          return;
-        }
-
+        // The main process queues cold-start requests and delivers each one
+        // only to the active app WebContents. Rechecking active state here
+        // would create a TOCTOU loss if the user switched tabs after IPC send
+        // but before this async callback ran.
         // Dynamically get these services to avoid circular dependencies
         const serversService = this.framework.get(ServersService);
         const defaultServerService = this.framework.get(DefaultServerService);

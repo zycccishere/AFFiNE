@@ -143,6 +143,8 @@ declare global {
       sessionId?: string;
       isRootSession?: boolean;
       reasoning?: boolean;
+      reasoningEffort?: 'low' | 'medium' | 'high' | 'xhigh';
+      updateDocumentSafety?: 'strict' | 'compatible' | 'unrestricted';
       modelId?: string;
       toolsConfig?: AIToolsConfig | undefined;
       contexts?: {

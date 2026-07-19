@@ -140,6 +140,14 @@ export const TrashPage = () => {
             value: 'true',
           },
         ],
+        extraFilters: [
+          {
+            type: 'system',
+            key: 'hidden-system-doc',
+            method: 'is',
+            value: 'false',
+          },
+        ],
         orderBy: {
           type: 'system',
           key: 'updatedAt',

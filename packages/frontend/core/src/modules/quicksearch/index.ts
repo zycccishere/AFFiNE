@@ -9,7 +9,9 @@ import { DocsSearchService } from '../docs-search';
 import { FeatureFlagService } from '../feature-flag';
 import { GlobalContextService } from '../global-context';
 import { JournalService } from '../journal';
+import { GuardService } from '../permissions';
 import { TagService } from '../tag';
+import { TagJournalSectionService } from '../tag-journal';
 import { WorkbenchService } from '../workbench';
 import {
   WorkspaceLocalState,
@@ -63,6 +65,9 @@ export function configureQuickSearchModule(framework: Framework) {
       DocsService,
       DocDisplayMetaService,
       FeatureFlagService,
+      TagService,
+      TagJournalSectionService,
+      GuardService,
     ])
     .entity(LinksQuickSearchSession, [
       WorkspaceService,

@@ -2,12 +2,25 @@ import { LiveData, Service } from '@toeverything/infra';
 import dayjs from 'dayjs';
 
 import type { DocsService } from '../../doc';
+import {
+  getShanghaiDateKey,
+  isValidTagJournalDateKey,
+} from '../../tag-journal';
 import type { TemplateDocService } from '../../template-doc';
 import type { JournalStore } from '../store/journal';
 
 export type MaybeDate = Date | string | number;
 
 export const JOURNAL_DATE_FORMAT = 'YYYY-MM-DD';
+
+function getJournalDateKey(maybeDate: MaybeDate) {
+  if (typeof maybeDate === 'string' && isValidTagJournalDateKey(maybeDate)) {
+    return maybeDate;
+  }
+  const day = dayjs(maybeDate);
+  if (!day.isValid()) throw new Error('Invalid journal date.');
+  return getShanghaiDateKey(day.toDate());
+}
 
 export class JournalService extends Service {
   constructor(
@@ -27,7 +40,7 @@ export class JournalService extends Service {
     return LiveData.computed(get => {
       const date = get(this.journalDate$(docId));
       if (!date) return false;
-      return dayjs(date).isSame(dayjs(), 'day');
+      return date === getShanghaiDateKey();
     });
   }
 
@@ -44,19 +57,16 @@ export class JournalService extends Service {
   }
 
   private createJournal(maybeDate: MaybeDate) {
-    const day = dayjs(maybeDate);
-    const title = day.format(JOURNAL_DATE_FORMAT);
+    const title = getJournalDateKey(maybeDate);
     const docRecord = this.docsService.createDoc({
       title,
     });
-    // set created date to match the journal date
+    // Anchor metadata at noon in the product's fixed journal timezone. Using
+    // the host's local calendar setters can shift the metadata into the
+    // previous or next Beijing date when the desktop timezone differs.
+    const shanghaiNoon = Date.parse(`${title}T12:00:00+08:00`);
     docRecord.setMeta({
-      createDate: dayjs()
-        .set('year', day.year())
-        .set('month', day.month())
-        .set('date', day.date())
-        .toDate()
-        .getTime(),
+      createDate: shanghaiNoon,
     });
 
     const enablePageTemplate =
@@ -82,8 +92,7 @@ export class JournalService extends Service {
   }
 
   ensureJournalByDate(maybeDate: MaybeDate) {
-    const day = dayjs(maybeDate);
-    const title = day.format(JOURNAL_DATE_FORMAT);
+    const title = getJournalDateKey(maybeDate);
     const docs = this.journalsByDate$(title).value;
     if (docs.length) return docs[0];
     return this.createJournal(maybeDate);

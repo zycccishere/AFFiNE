@@ -1,11 +1,9 @@
-import path from 'node:path';
-
 import * as Sentry from '@sentry/electron/main';
 import { IPCMode } from '@sentry/electron/main';
 import { app, protocol } from 'electron';
 
 import { createApplicationMenu } from './application-menu/create';
-import { buildType, isDev, overrideSession } from './config';
+import { isDev } from './config';
 import { persistentConfig } from './config-storage/persist';
 import { setupDeepLink } from './deep-link';
 import { registerEvents } from './events';
@@ -16,7 +14,9 @@ import { setupRecordingFeature } from './recording/feature';
 import { registerSecurityRestrictions } from './security-restrictions';
 import { setupTrayState } from './tray';
 import { registerUpdater } from './updater';
+import { WindowActivationGate } from './windows-manager/activation-gate';
 import { launch } from './windows-manager/launcher';
+import { showMainWindow } from './windows-manager/main-window';
 import { launchStage } from './windows-manager/stage';
 
 app.enableSandbox();
@@ -57,14 +57,6 @@ const enabledBlinkFeatures = ['CSSTextAutoSpace', 'WebCodecs'].join(',');
 app.commandLine.appendSwitch('enable-blink-features', enabledBlinkFeatures);
 app.commandLine.appendSwitch('force-color-profile', 'srgb');
 
-// use the same data for internal & beta for testing
-if (overrideSession) {
-  const appName = buildType === 'stable' ? 'AFFiNE' : `AFFiNE-${buildType}`;
-  const userDataPath = path.join(app.getPath('appData'), appName);
-  app.setPath('userData', userDataPath);
-  app.setPath('sessionData', userDataPath);
-}
-
 // oxlint-disable-next-line @typescript-eslint/no-var-requires
 if (require('electron-squirrel-startup')) app.quit();
 
@@ -87,23 +79,43 @@ if (!isSingleInstance) {
   process.exit(0);
 }
 
+let resolveWindowStartup!: () => void;
+let rejectWindowStartup!: (reason: unknown) => void;
+const windowStartupReady = new Promise<void>((resolve, reject) => {
+  resolveWindowStartup = resolve;
+  rejectWindowStartup = reject;
+});
+// A startup failure is also reported by the main chain below. Keep the shared
+// barrier rejection handled when no deep-link/activation waiter exists yet.
+void windowStartupReady.catch(() => {});
+
 /**
- * Shout down background process if all windows was closed
+ * Shut down the background process after all windows close on Windows/Linux.
+ * On macOS, closing the last visible window must keep the application alive so
+ * a later Dock activation can restore or recreate the main window.
  */
 app.on('window-all-closed', () => {
-  app.quit();
+  if (process.platform !== 'darwin') {
+    app.quit();
+  }
 });
 
 /**
  * @see https://www.electronjs.org/docs/latest/api/app#event-activate-macos Event: 'activate'
  */
+const windowActivationGate = new WindowActivationGate();
 app.on('activate', () => {
-  if (app.isReady()) {
-    launch().catch(e => console.error('Failed launch:', e));
+  if (app.isReady() && windowActivationGate.shouldRestoreWindow()) {
+    // `startMinimized` only applies to the initial app launch. An explicit
+    // activation (for example, clicking the Dock icon) must always restore
+    // and focus the existing main window.
+    windowStartupReady
+      .then(() => showMainWindow())
+      .catch(e => console.error('Failed to show window:', e));
   }
 });
 
-setupDeepLink(app);
+setupDeepLink(app, windowStartupReady);
 registerSecurityRestrictions();
 
 /**
@@ -115,11 +127,21 @@ app
   .then(registerHandlers)
   .then(registerEvents)
   .then(launch)
+  .then(() => {
+    // Every path that can create a renderer waits for protocol, IPC handlers,
+    // events, and the initial window to be ready. This includes early
+    // ready/open-url/activate and a second-instance request racing startup.
+    windowActivationGate.markInitialStartupComplete();
+    resolveWindowStartup();
+  })
   .then(createApplicationMenu)
   .then(registerUpdater)
   .then(setupRecordingFeature)
   .then(setupTrayState)
-  .catch(e => console.error('Failed create window:', e));
+  .catch(e => {
+    rejectWindowStartup(e);
+    console.error('Failed create window:', e);
+  });
 
 if (process.env.SENTRY_RELEASE) {
   // https://docs.sentry.io/platforms/javascript/guides/electron/

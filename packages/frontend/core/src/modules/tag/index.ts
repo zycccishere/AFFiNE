@@ -12,6 +12,7 @@ import { DocsService } from '../doc';
 import { WorkspaceScope, WorkspaceService } from '../workspace';
 import { Tag } from './entities/tag';
 import { TagList } from './entities/tag-list';
+import { TagDeleteMiddleware } from './providers/tag-delete-middleware';
 import { TagService } from './service/tag';
 import { TagStore } from './stores/tag';
 
@@ -20,6 +21,6 @@ export function configureTagModule(framework: Framework) {
     .scope(WorkspaceScope)
     .service(TagService)
     .store(TagStore, [WorkspaceService])
-    .entity(TagList, [TagStore, DocsService])
+    .entity(TagList, [TagStore, DocsService, [TagDeleteMiddleware]])
     .entity(Tag, [TagStore, DocsService]);
 }

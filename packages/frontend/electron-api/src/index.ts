@@ -14,6 +14,18 @@ type MainHandlers = typeof mainHandlers;
 type HelperHandlers = typeof helperHandlers;
 type HelperEvents = typeof helperEvents;
 type MainEvents = typeof mainEvents;
+type MainClientEvents = {
+  [namespace in keyof MainEvents]: {
+    [event in keyof MainEvents[namespace]]: MainEvents[namespace][event] extends {
+      delivery: 'targeted';
+      register: (
+        emit: (target: Electron.WebContents, ...args: infer Args) => void
+      ) => () => void;
+    }
+      ? (callback: (...args: Args) => void) => () => void
+      : MainEvents[namespace][event];
+  };
+};
 type ImportPreloadHandlers = {
   createImportSessionFromSource(
     options: CreateImportSessionFromSourceOptions
@@ -38,7 +50,7 @@ export type ClientHandler = Omit<MainClientHandlers, 'import'> &
   HelperHandlers & {
     import: MainClientHandlers['import'] & ImportPreloadHandlers;
   };
-export type ClientEvents = MainEvents & HelperEvents;
+export type ClientEvents = MainClientEvents & HelperEvents;
 
 export const appInfo = (globalThis as any).__appInfo as AppInfo | null;
 export const apis = (globalThis as any).__apis as ClientHandler | undefined;
@@ -67,3 +79,16 @@ export type {
   NativeImportFormat,
   NativeImportSessionHandlers,
 } from '@affine/electron/shared/import';
+export type {
+  LocalAIChatReadResult,
+  LocalAIConfig,
+  LocalAIEvent,
+  LocalAIInputContent,
+  LocalAIMessage,
+  LocalAIModel,
+  LocalAIReasoningEffort,
+  LocalAIStartRequest,
+  LocalAIStartResult,
+  LocalAIStoredTurn,
+  LocalAIUpdateDocumentSafety,
+} from '@affine/electron/shared/local-ai';

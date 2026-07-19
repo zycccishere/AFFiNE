@@ -8,6 +8,8 @@ import { clipboardHandlers } from './clipboard';
 import { configStorageHandlers } from './config-storage';
 import { findInPageHandlers } from './find-in-page';
 import { importHandlers } from './import';
+import { localAIHandlers } from './local-ai';
+import { localFileHandlers } from './local-file';
 import { getLogFilePath, logger, revealLogFile } from './logger';
 import { recordingHandlers } from './recording';
 import { checkSource } from './security-restrictions';
@@ -28,7 +30,9 @@ export const debugHandlers = {
 
 export const i18nHandlers = {
   changeLanguage: async (_: Electron.IpcMainInvokeEvent, language: string) => {
-    return I18n.changeLanguage(language);
+    // i18next resolves changeLanguage() with its translation function. A
+    // function cannot be structured-cloned as an ipcRenderer.invoke result.
+    await I18n.changeLanguage(language);
   },
 };
 
@@ -48,6 +52,8 @@ export const allHandlers = {
   i18n: i18nHandlers,
   byokStorage: byokStorageHandlers,
   auth: authHandlers,
+  localFile: localFileHandlers,
+  localAI: localAIHandlers,
 };
 
 export const registerHandlers = () => {
@@ -83,9 +89,11 @@ export const registerHandlers = () => {
     logger.debug(
       '[ipc-api]',
       channel,
-      realArgs.filter(
-        arg => typeof arg !== 'function' && typeof arg !== 'object'
-      ),
+      channel === 'localAI:storeMcpCredential'
+        ? ['[workspace id and credential redacted]']
+        : realArgs.filter(
+            arg => typeof arg !== 'function' && typeof arg !== 'object'
+          ),
       '-',
       Date.now() - start,
       'ms'

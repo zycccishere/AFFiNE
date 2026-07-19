@@ -21,6 +21,7 @@ import type { Store } from '@blocksuite/affine/store';
 import {
   AiOutlineIcon,
   AllDocsIcon,
+  CheckBoxCheckLinearIcon,
   ImportIcon,
   JournalIcon,
   SettingsIcon,
@@ -112,6 +113,23 @@ const AIChatButton = () => {
       <span data-testid="ai-chat">
         {t['com.affine.workspaceSubPath.chat']()}
       </span>
+    </MenuLinkItem>
+  );
+};
+
+const WorkspaceTodosButton = () => {
+  const workbench = useService(WorkbenchService).workbench;
+  const active = useLiveData(
+    workbench.location$.selector(location => location.pathname === '/todos')
+  );
+
+  return (
+    <MenuLinkItem
+      icon={<CheckBoxCheckLinearIcon />}
+      active={active}
+      to="/todos"
+    >
+      <span data-testid="workspace-todos">Workspace Todos</span>
     </MenuLinkItem>
   );
 };
@@ -212,6 +230,7 @@ export const RootAppSidebar = memo((): ReactElement => {
           <AddPageButton />
         </div>
         <AllDocsButton />
+        <WorkspaceTodosButton />
         <AppSidebarJournalButton />
         {sessionStatus === 'authenticated' && <NotificationButton />}
         <AIChatButton />

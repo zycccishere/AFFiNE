@@ -40,6 +40,12 @@ export const builtinInlineLinkToolbarConfig = {
         const { link } = target;
         if (!link) return null;
 
+        if (target.localFilePath) {
+          return html`<span title=${target.localFilePath}
+            >${target.localFilePath}</span
+          >`;
+        }
+
         return html`<affine-link-preview .url=${link}></affine-link-preview>`;
       },
     },
@@ -161,7 +167,10 @@ export const builtinInlineLinkToolbarConfig = {
             if (totalTextLength === inlineTextLength) {
               ctx.store.deleteBlock(model);
             } else {
-              inlineEditor.formatText(selfInlineRange, { link: null });
+              inlineEditor.formatText(selfInlineRange, {
+                link: null,
+                localFileMode: null,
+              });
             }
 
             ctx.select('note', [
@@ -251,7 +260,10 @@ export const builtinInlineLinkToolbarConfig = {
             if (totalTextLength === inlineTextLength) {
               ctx.store.deleteBlock(model);
             } else {
-              inlineEditor.formatText(selfInlineRange, { link: null });
+              inlineEditor.formatText(selfInlineRange, {
+                link: null,
+                localFileMode: null,
+              });
             }
 
             ctx.select('note', [
@@ -340,7 +352,10 @@ export const builtinInlineLinkToolbarConfig = {
 
         if (!inlineEditor.isValidInlineRange(selfInlineRange)) return;
 
-        inlineEditor.formatText(selfInlineRange, { link: null });
+        inlineEditor.formatText(selfInlineRange, {
+          link: null,
+          localFileMode: null,
+        });
       },
     },
     {

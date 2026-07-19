@@ -6,4 +6,10 @@ import { DocLinks } from '../entities/doc-links';
 export class DocLinksService extends Service {
   backlinks = this.framework.createEntity(DocBacklinks);
   links = this.framework.createEntity(DocLinks);
+
+  override dispose(): void {
+    this.backlinks.dispose();
+    this.links.dispose();
+    super.dispose();
+  }
 }

@@ -8,6 +8,13 @@ import { utils } from '@electron-forge/core';
 import { FusesPlugin } from '@electron-forge/plugin-fuses';
 
 import {
+  acquireBuildLock,
+  BUILD_LOCK_TOKEN_ENV,
+  validateArtifactRoot,
+  validateLiveBuild,
+} from './scripts/build-provenance.ts';
+import { cookieEncryptionEnabled } from './scripts/cookie-encryption-policy.ts';
+import {
   appIdMap,
   arch,
   buildType,
@@ -18,13 +25,36 @@ import {
   icoPath,
   platform,
   productName,
-} from './scripts/make-env.js';
+} from './scripts/make-env.ts';
+import { shouldIgnorePackagedPath } from './scripts/packaging-file-policy.ts';
 
 const fromBuildIdentifier = utils.fromBuildIdentifier;
 
 const linuxMimeTypes = [`x-scheme-handler/${productName.toLowerCase()}`];
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
+const repoRoot = path.join(__dirname, '..', '..', '..', '..');
+
+let packagingBuildLock;
+
+const releasePackagingBuildLock = () => {
+  packagingBuildLock?.release();
+  packagingBuildLock = undefined;
+};
+
+process.once('exit', releasePackagingBuildLock);
+
+const assertSpawnSuccess = (result, command) => {
+  if (result.error) {
+    throw new Error(`Failed to start ${command}`, { cause: result.error });
+  }
+  if (result.signal) {
+    throw new Error(`${command} terminated by ${result.signal}`);
+  }
+  if (result.status !== 0) {
+    throw new Error(`${command} exited with status ${String(result.status)}`);
+  }
+};
 
 const DEFAULT_ELECTRON_LOCALES_KEEP = new Set([
   'en',
@@ -326,6 +356,9 @@ export default {
   buildIdentifier: buildType,
   packagerConfig: {
     name: productName,
+    // Local incremental packaging can reuse a dependency tree extracted from a
+    // previously verified app. Avoid re-walking the monorepo in that case.
+    prune: process.env.AFFINE_PREPRUNED_NODE_MODULES !== '1',
     appBundleId: fromBuildIdentifier(appIdMap),
     icon: icnsPath,
     osxSign: {
@@ -353,23 +386,29 @@ export default {
       },
     ],
     executableName: productName,
-    ignore: [
-      /\.map$/,
-      /\/test($|\/)/,
-      /\/scripts($|\/)/,
-      /\/examples($|\/)/,
-      /\/docs($|\/)/,
-      /\/README\.md$/,
-      /\/forge\.config\.mjs$/,
-      /\/dev-app-update\.yml$/,
-      /\/resources\/app-update\.yml$/,
-    ],
+    // A function disables Electron Packager's implicit default ignore set.
+    // `shouldIgnorePackagedPath` therefore owns the complete domain used both
+    // here and by renderer provenance hashing.
+    ignore: candidatePath => {
+      const relativePath = path.isAbsolute(candidatePath)
+        ? path.relative(__dirname, candidatePath)
+        : candidatePath;
+      return shouldIgnorePackagedPath(relativePath);
+    },
+    junk: false,
     afterCopy: [
       (buildPath, _electronVersion, targetPlatform, _arch, done) => {
-        Promise.all([
-          trimElectronFrameworkLocales(buildPath, targetPlatform),
-          trimElectronPakLocales(buildPath, targetPlatform),
-        ])
+        Promise.resolve()
+          // Validate the exact staged copy, not the mutable shared source
+          // directory. A concurrent or interrupted copy can never advance to
+          // ASAR packaging with a mixed runtime/renderer generation.
+          .then(() => validateArtifactRoot(buildPath))
+          .then(() =>
+            Promise.all([
+              trimElectronFrameworkLocales(buildPath, targetPlatform),
+              trimElectronPakLocales(buildPath, targetPlatform),
+            ])
+          )
           .then(() => done())
           .catch(done);
       },
@@ -386,7 +425,13 @@ export default {
     new FusesPlugin({
       version: FuseVersion.V1,
       [FuseV1Options.RunAsNode]: false,
-      [FuseV1Options.EnableCookieEncryption]: true,
+      // Chromium's cookie encryption uses the macOS Keychain. An ad-hoc
+      // signature is a new Keychain requester on every local rebuild, which
+      // can block Electron's main thread before our JavaScript bootstrap runs.
+      // The local-auth build has its own signature-independent encrypted token
+      // authority, so keep the official/default fuse unchanged while avoiding
+      // that pre-bootstrap Keychain dependency for this explicit build mode.
+      [FuseV1Options.EnableCookieEncryption]: cookieEncryptionEnabled(platform),
       [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
       [FuseV1Options.EnableNodeCliInspectArguments]: false,
       [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
@@ -407,28 +452,51 @@ export default {
         });
 
         await symlink(
-          path.join(__dirname, '..', '..', '..', 'node_modules'),
+          path.join(__dirname, '..', '..', '..', '..', 'node_modules'),
           path.join(__dirname, 'node_modules')
+        );
+      }
+
+      if (!packagingBuildLock) {
+        throw new Error(
+          'Packaging build lock was not acquired by generateAssets'
         );
       }
     },
     generateAssets: async (_, platform, arch) => {
-      if (process.env.SKIP_GENERATE_ASSETS) {
-        return;
-      }
+      packagingBuildLock = acquireBuildLock(__dirname);
+      try {
+        if (process.env.SKIP_GENERATE_ASSETS) {
+          // Skipping generation is allowed only for an already sealed, current
+          // producer pair. Never mint a new receipt on this path.
+          validateLiveBuild({ electronRoot: __dirname, repoRoot });
+          return;
+        }
 
-      // TODO(@Peng): right now we do not need the following
-      // it is for octobase-node, but we dont use it for now.
-      if (platform === 'darwin' && arch === 'arm64') {
-        // In GitHub Actions runner, MacOS is always x64
-        // we need to manually set TARGET to aarch64-apple-darwin
-        process.env.TARGET = 'aarch64-apple-darwin';
-      }
+        // TODO(@Peng): right now we do not need the following
+        // it is for octobase-node, but we dont use it for now.
+        if (platform === 'darwin' && arch === 'arm64') {
+          // In GitHub Actions runner, MacOS is always x64
+          // we need to manually set TARGET to aarch64-apple-darwin
+          process.env.TARGET = 'aarch64-apple-darwin';
+        }
 
-      cp.spawnSync('yarn', ['generate-assets'], {
-        stdio: 'inherit',
-        cwd: __dirname,
-      });
+        const result = cp.spawnSync('yarn', ['generate-assets'], {
+          stdio: 'inherit',
+          cwd: __dirname,
+          env: {
+            ...process.env,
+            [BUILD_LOCK_TOKEN_ENV]: packagingBuildLock.token,
+          },
+        });
+        assertSpawnSuccess(result, 'yarn generate-assets');
+      } catch (error) {
+        releasePackagingBuildLock();
+        throw error;
+      }
+    },
+    postPackage: async () => {
+      releasePackagingBuildLock();
     },
   },
 };

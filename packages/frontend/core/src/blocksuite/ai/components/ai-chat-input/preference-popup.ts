@@ -1,5 +1,13 @@
 import type { AIToolsConfigService } from '@affine/core/modules/ai-button';
-import type { AIModelService } from '@affine/core/modules/ai-button/services/models';
+import {
+  AI_REASONING_EFFORTS,
+  AI_UPDATE_DOCUMENT_SAFETY_LEVELS,
+  type AIModelService,
+  type AIReasoningEffort,
+  type AIUpdateDocumentSafety,
+  DEFAULT_AI_REASONING_EFFORT,
+  DEFAULT_AI_UPDATE_DOCUMENT_SAFETY,
+} from '@affine/core/modules/ai-button/services/models';
 import type {
   ServerService,
   SubscriptionService,
@@ -136,6 +144,17 @@ export class ChatInputPreference extends SignalWatcher(
     return activeModel || defaultModel;
   });
 
+  reasoningEffort = computed(
+    () =>
+      this.aiModelService.reasoningEffort.value ?? DEFAULT_AI_REASONING_EFFORT
+  );
+
+  updateDocumentSafety = computed(
+    () =>
+      this.aiModelService.updateDocumentSafety.value ??
+      DEFAULT_AI_UPDATE_DOCUMENT_SAFETY
+  );
+
   openPreference(e: Event) {
     const element = e.currentTarget;
     if (!(element instanceof HTMLElement)) return;
@@ -190,15 +209,80 @@ export class ChatInputPreference extends SignalWatcher(
       })
     );
 
-    modelItems.push(
-      menu.toggleSwitch({
-        name: 'Extended Thinking',
-        prefix: ThinkingIcon(),
-        on: this.extendedThinking,
-        onChange: (value: boolean) => this.onExtendedThinkingChange?.(value),
-        class: { 'preference-action': true },
-      })
-    );
+    if (this.model.value?.isLocal) {
+      modelItems.push(
+        menu.subMenu({
+          name: 'Effort',
+          prefix: ThinkingIcon(),
+          middleware: modelSubMenuMiddleware,
+          postfix: html`
+            <span class="ai-active-model-name">
+              ${this.formatReasoningEffort(this.reasoningEffort.value)}
+            </span>
+          `,
+          options: {
+            items: AI_REASONING_EFFORTS.map(effort =>
+              menu.action({
+                name: this.formatReasoningEffort(effort),
+                prefix: html`
+                  <div class="ai-model-prefix">
+                    ${effort === this.reasoningEffort.value
+                      ? DoneIcon()
+                      : undefined}
+                  </div>
+                `,
+                select: () => this.aiModelService.setReasoningEffort(effort),
+              })
+            ),
+          },
+        })
+      );
+      modelItems.push(
+        menu.subMenu({
+          name: 'Document Update',
+          prefix: LockIcon(),
+          middleware: modelSubMenuMiddleware,
+          postfix: html`
+            <span class="ai-active-model-name">
+              ${this.formatUpdateDocumentSafety(
+                this.updateDocumentSafety.value
+              )}
+            </span>
+          `,
+          options: {
+            items: AI_UPDATE_DOCUMENT_SAFETY_LEVELS.map(safety =>
+              menu.action({
+                name: this.formatUpdateDocumentSafety(safety),
+                info: html`
+                  <span class="ai-model-version">
+                    ${this.updateDocumentSafetyDescription(safety)}
+                  </span>
+                `,
+                prefix: html`
+                  <div class="ai-model-prefix">
+                    ${safety === this.updateDocumentSafety.value
+                      ? DoneIcon()
+                      : undefined}
+                  </div>
+                `,
+                select: () =>
+                  this.aiModelService.setUpdateDocumentSafety(safety),
+              })
+            ),
+          },
+        })
+      );
+    } else {
+      modelItems.push(
+        menu.toggleSwitch({
+          name: 'Extended Thinking',
+          prefix: ThinkingIcon(),
+          on: this.extendedThinking,
+          onChange: (value: boolean) => this.onExtendedThinkingChange?.(value),
+          class: { 'preference-action': true },
+        })
+      );
+    }
 
     searchItems.push(
       menu.toggleSwitch({
@@ -229,6 +313,23 @@ export class ChatInputPreference extends SignalWatcher(
         testId: 'chat-input-preference',
       },
     });
+  }
+
+  private formatReasoningEffort(effort: AIReasoningEffort) {
+    return effort === 'xhigh'
+      ? 'XHigh'
+      : effort.charAt(0).toUpperCase() + effort.slice(1);
+  }
+
+  private formatUpdateDocumentSafety(safety: AIUpdateDocumentSafety) {
+    if (safety === 'compatible') return 'Markdown Safe';
+    return safety === 'unrestricted' ? 'Unrestricted' : 'Strict';
+  }
+
+  private updateDocumentSafetyDescription(safety: AIUpdateDocumentSafety) {
+    if (safety === 'compatible') return 'Allow compatible local Markdown';
+    if (safety === 'unrestricted') return 'Always allow full replacement';
+    return 'Require a complete cloud read';
   }
 
   override render() {

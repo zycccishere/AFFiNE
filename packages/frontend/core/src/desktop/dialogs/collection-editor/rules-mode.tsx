@@ -77,6 +77,12 @@ export const RulesMode = ({
             method: 'is',
             value: 'false',
           },
+          {
+            type: 'system',
+            key: 'hidden-system-doc',
+            method: 'is',
+            value: 'false',
+          },
         ],
         orderBy: {
           type: 'system',

@@ -72,7 +72,15 @@ export class WorkspaceMcpController {
     @Param('workspaceId') workspaceId: string
   ) {
     const abortController = new AbortController();
-    req.on('close', () => abortController.abort());
+    const abort = () => abortController.abort();
+    const abortOnPrematureResponseClose = () => {
+      if (!res.writableEnded) abort();
+    };
+    // IncomingMessage `close` also fires after a normally completed request
+    // body on supported Node versions. Treat only an explicitly aborted
+    // request or a response that closes before it finishes as cancellation.
+    req.once('aborted', abort);
+    res.once('close', abortOnPrematureResponseClose);
 
     try {
       const token =
@@ -144,6 +152,9 @@ export class WorkspaceMcpController {
       res
         .status(HttpStatus.INTERNAL_SERVER_ERROR)
         .json(this.errorResponse(null, -32603, 'Internal error'));
+    } finally {
+      req.removeListener('aborted', abort);
+      res.removeListener('close', abortOnPrematureResponseClose);
     }
   }
 
@@ -217,11 +228,13 @@ export class WorkspaceMcpController {
       case 'tools/call': {
         const params = this.asObject(rawRequest.params);
         if (!params || typeof params.name !== 'string') {
+          if (isNotification) return null;
           return this.errorResponse(responseId, -32602, 'Invalid params');
         }
 
         const tool = server.tools.find(item => item.name === params.name);
         if (!tool) {
+          if (isNotification) return null;
           return this.errorResponse(
             responseId,
             -32602,
@@ -243,6 +256,7 @@ export class WorkspaceMcpController {
             `Error executing tool in mcp ${tool.name}`,
             error instanceof Error ? error.stack : String(error)
           );
+          if (isNotification) return null;
           return this.errorResponse(
             responseId,
             -32001,

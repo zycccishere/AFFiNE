@@ -4,7 +4,10 @@ import { CaptionedBlockComponent } from '@blocksuite/affine-components/caption';
 import { playCheckAnimation } from '@blocksuite/affine-components/icons';
 import { TOGGLE_BUTTON_PARENT_CLASS } from '@blocksuite/affine-components/toggle-button';
 import { DefaultInlineManagerExtension } from '@blocksuite/affine-inline-preset';
-import type { ListBlockModel } from '@blocksuite/affine-model';
+import {
+  type ListBlockModel,
+  updateTodoChecked,
+} from '@blocksuite/affine-model';
 import type { RichText } from '@blocksuite/affine-rich-text';
 import {
   BLOCK_CHILDREN_CONTAINER_PADDING_LEFT,
@@ -54,8 +57,7 @@ export class ListBlockComponent extends CaptionedBlockComponent<ListBlockModel> 
       if (this.store.readonly) return;
 
       this.store.captureSync();
-      const checkedPropObj = { checked: !this.model.props.checked };
-      this.store.updateBlock(this.model, checkedPropObj);
+      updateTodoChecked(this.store, this.model, !this.model.props.checked);
       if (this.model.props.checked) {
         const checkEl = this.querySelector('.affine-list-block__todo-prefix');
         if (checkEl) {

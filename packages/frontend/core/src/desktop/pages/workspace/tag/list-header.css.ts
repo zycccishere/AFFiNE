@@ -40,12 +40,6 @@ export const breadcrumbSeparator = style({
   marginRight: 8,
 });
 
-export const headerActions = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 16,
-});
-
 export const tagSelectorTrigger = style({
   display: 'flex',
   alignItems: 'center',

@@ -14,6 +14,12 @@ export const affineDocViewport = style({
   flexDirection: 'column',
   paddingBottom: '100px',
 });
+export const contentOnlyDocViewport = style({
+  flex: 1,
+  display: 'flex',
+  minHeight: 0,
+  flexDirection: 'column',
+});
 export const affineEdgelessDocViewport = style({
   height: '100%',
   flex: 1,

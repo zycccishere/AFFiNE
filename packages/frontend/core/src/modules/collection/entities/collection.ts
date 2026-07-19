@@ -64,6 +64,12 @@ export class Collection extends Entity<{ id: string }> {
                 method: 'is',
                 value: 'false',
               },
+              {
+                type: 'system',
+                key: 'hidden-system-doc',
+                method: 'is',
+                value: 'false',
+              },
             ],
           })
           .pipe(map(result => result.groups.flatMap(group => group.items)));

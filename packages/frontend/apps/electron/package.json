@@ -16,6 +16,7 @@
     "./preload/electron-api": "./src/preload/electron-api.ts",
     "./preload/shared-storage": "./src/preload/shared-storage.ts",
     "./shared/import": "./src/shared/import.ts",
+    "./shared/local-ai": "./src/shared/local-ai.ts",
     "./main/shared-state-schema": "./src/main/shared-state-schema.ts",
     "./main/updater/event": "./src/main/updater/event.ts",
     "./main/windows-manager": "./src/main/windows-manager/index.ts"
@@ -27,6 +28,7 @@
     "build": "cross-env NODE_ENV=production node ./scripts/build-layers.ts",
     "build:dev": "node ./scripts/build-layers.ts",
     "generate-assets": "node ./scripts/generate-assets.ts",
+    "check:macos-arm64-output": "node ./scripts/macos-arm64-output-check.ts",
     "package": "electron-forge package",
     "make": "electron-forge make",
     "make-squirrel": "node ./scripts/make-squirrel.ts",
@@ -48,6 +50,7 @@
     "@electron-forge/plugin-auto-unpack-natives": "^7.11.1",
     "@electron-forge/plugin-fuses": "^7.11.1",
     "@electron-forge/shared-types": "^7.11.1",
+    "@electron/asar": "^3.4.1",
     "@reforged/maker-appimage": "^5.2.0",
     "@sentry/electron": "^7.13.0",
     "@sentry/esbuild-plugin": "^5.3.0",

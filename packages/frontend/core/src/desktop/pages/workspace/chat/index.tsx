@@ -1,7 +1,11 @@
 import { observeResize, useConfirmModal } from '@affine/component';
 import {
+  AIAppEvents,
   AIChatRuntime,
   createAIRequestService,
+  type LocalWorkspaceContextProvider,
+  type LocalWorkspaceToolExecutor,
+  takePendingWorkspaceChatContext,
   useAIChatElement,
   useAIChatRuntime,
   WorkspaceAIChatSessionStrategy,
@@ -53,19 +57,33 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import * as styles from './index.css';
 
-function useAIRequestService() {
+function useAIRequestService(
+  localWorkspaceContextProvider: LocalWorkspaceContextProvider,
+  localWorkspaceToolExecutor: LocalWorkspaceToolExecutor
+) {
   const graphqlService = useService(GraphQLService);
   const eventSourceService = useService(EventSourceService);
   const nbstoreService = useService(NbstoreService);
+  const serverService = useService(ServerService);
 
   return useMemo(
     () =>
       createAIRequestService(
         graphqlService.gql,
         eventSourceService.eventSource,
-        nbstoreService.realtime
+        nbstoreService.realtime,
+        serverService.server.baseUrl,
+        localWorkspaceContextProvider,
+        localWorkspaceToolExecutor
       ),
-    [graphqlService, eventSourceService, nbstoreService]
+    [
+      graphqlService,
+      eventSourceService,
+      nbstoreService,
+      serverService,
+      localWorkspaceContextProvider,
+      localWorkspaceToolExecutor,
+    ]
   );
 }
 
@@ -100,7 +118,17 @@ export const Component = () => {
   const chatToolContainerRef = useRef<HTMLDivElement>(null);
   const chatTabsContainerRef = useRef<HTMLDivElement | null>(null);
   const widthSignalRef = useRef<Signal<number>>(signal(0));
-  const requestService = useAIRequestService();
+  const {
+    docDisplayConfig,
+    searchMenuConfig,
+    reasoningConfig,
+    localWorkspaceContextProvider,
+    localWorkspaceToolExecutor,
+  } = useAIChatConfig();
+  const requestService = useAIRequestService(
+    localWorkspaceContextProvider,
+    localWorkspaceToolExecutor
+  );
   const workbench = useService(WorkbenchService).workbench;
 
   const workspaceId = useService(WorkspaceService).workspace.id;
@@ -119,8 +147,6 @@ export const Component = () => {
     snapshot?.sessions.find(
       session => session.sessionId === snapshot.activeSessionId
     ) ?? null;
-  const { docDisplayConfig, searchMenuConfig, reasoningConfig } =
-    useAIChatConfig();
 
   const onOpenDoc = useCallback(
     (docId: string) => {
@@ -173,7 +199,7 @@ export const Component = () => {
     [notificationService, runtime, t]
   );
 
-  useAIChatElement({
+  const chatContent = useAIChatElement({
     containerRef: chatContainerRef,
     selector: 'ai-chat-content',
     enabled: isBodyProvided,
@@ -208,6 +234,27 @@ export const Component = () => {
       content.onboardingOffsetY = -100;
     },
   });
+
+  useEffect(() => {
+    const host = mockStd?.host;
+    if (!chatContent || !host) return;
+    const pending = takePendingWorkspaceChatContext(workspaceId);
+    if (!pending) return;
+    if (pending.send && pending.input !== undefined) {
+      AIAppEvents.requestSendWithChat.next({
+        host,
+        input: pending.input,
+        context: pending.context,
+      });
+    } else {
+      AIAppEvents.requestOpenWithChat.next({
+        host,
+        input: pending.input,
+        context: pending.context,
+        fromAnswer: true,
+      });
+    }
+  }, [chatContent, mockStd, workspaceId]);
 
   useAIChatElement({
     containerRef: chatToolContainerRef,

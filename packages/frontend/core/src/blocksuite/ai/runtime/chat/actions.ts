@@ -1,6 +1,11 @@
 import type { CopilotChatHistoryFragment } from '@affine/graphql';
 
-import type { AIChatContextItem, AIChatScope } from './state';
+import type {
+  AIChatContextItem,
+  AIChatScope,
+  AIReasoningEffort,
+  AIUpdateDocumentSafety,
+} from './state';
 
 export type AIChatSendOptions = {
   input?: string;
@@ -17,8 +22,14 @@ export type AIChatSendOptions = {
   where?: BlockSuitePresets.TrackerWhere;
   control?: BlockSuitePresets.TrackerControl;
   reasoning?: boolean;
+  reasoningEffort?: AIReasoningEffort;
+  updateDocumentSafety?: AIUpdateDocumentSafety;
   toolsConfig?: unknown;
   modelId?: string;
+  conversation?: Array<{
+    role: 'user' | 'assistant';
+    content: string;
+  }>;
   userInfo?: {
     userId?: string;
     userName?: string;

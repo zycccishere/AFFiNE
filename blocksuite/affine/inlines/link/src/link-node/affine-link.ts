@@ -17,14 +17,23 @@ import {
   ZERO_WIDTH_FOR_EMPTY_LINE,
 } from '@blocksuite/std/inline';
 import type { DeltaInsert } from '@blocksuite/store';
-import { css, html } from 'lit';
+import { css, html, nothing } from 'lit';
 import { property } from 'lit/decorators.js';
 import { type StyleInfo, styleMap } from 'lit/directives/style-map.js';
+
+import { isAbsoluteLocalFileReference } from '../markdown';
 
 export class AffineLink extends WithDisposable(ShadowlessElement) {
   static override styles = css`
     affine-link a:hover [data-v-text='true'] {
       text-decoration: underline;
+    }
+
+    affine-link a[data-local-file-mode='preview']::before {
+      content: '▧';
+      display: inline-block;
+      margin-right: 0.25em;
+      text-decoration: none;
     }
   `;
 
@@ -44,6 +53,22 @@ export class AffineLink extends WithDisposable(ShadowlessElement) {
   private _referenceInfo: ReferenceInfo | null = null;
 
   openLink = (e?: MouseEvent) => {
+    const localFilePath = this.localFilePath;
+    if (localFilePath) {
+      e?.preventDefault();
+      if (e && (e.metaKey || e.ctrlKey || e.button === 1)) {
+        e.stopPropagation();
+        this.dispatchEvent(
+          new CustomEvent('affine-local-file-open', {
+            bubbles: true,
+            composed: true,
+            detail: { path: localFilePath },
+          })
+        );
+      }
+      return;
+    }
+
     if (!this._identified) {
       this._identified = true;
       this._identify();
@@ -122,7 +147,15 @@ export class AffineLink extends WithDisposable(ShadowlessElement) {
   }
 
   get link() {
-    return normalizeUrl(this.delta.attributes?.link ?? '');
+    const rawLink = this.delta.attributes?.link?.trim() ?? '';
+    return isAbsoluteLocalFileReference(rawLink)
+      ? rawLink
+      : normalizeUrl(rawLink);
+  }
+
+  get localFilePath() {
+    const rawLink = this.delta.attributes?.link?.trim() ?? '';
+    return isAbsoluteLocalFileReference(rawLink) ? rawLink : null;
   }
 
   get selfInlineRange() {
@@ -146,6 +179,12 @@ export class AffineLink extends WithDisposable(ShadowlessElement) {
   private _renderLink(style: StyleInfo) {
     return html`<a
       href=${this.link}
+      data-local-file-mode=${this.localFilePath
+        ? (this.delta.attributes?.localFileMode ?? nothing)
+        : nothing}
+      title=${this.localFilePath
+        ? 'Command-click or Control-click to open this local file'
+        : nothing}
       rel="noopener noreferrer"
       target="_blank"
       style=${styleMap(style)}

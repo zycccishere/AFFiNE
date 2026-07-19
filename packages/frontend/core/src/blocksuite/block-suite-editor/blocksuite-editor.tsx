@@ -52,6 +52,13 @@ export interface EditorProps extends HTMLAttributes<HTMLDivElement> {
   mode: DocMode;
   shared?: boolean;
   readonly?: boolean;
+  /**
+   * Render only the editable document body for an application-owned shell.
+   * Titles, properties, the starter bar, and backlinks remain owned by the
+   * outer view and are omitted. The normal trailing click target remains part
+   * of the editor so empty space behaves exactly like a document page.
+   */
+  contentOnly?: boolean;
   defaultOpenProperty?: DefaultOpenProperty;
   // on Editor ready
   onEditorReady?: (editor: AffineEditorContainer) => (() => void) | void;
@@ -63,6 +70,7 @@ const BlockSuiteEditorImpl = ({
   className,
   shared,
   readonly,
+  contentOnly,
   style,
   onEditorReady,
   defaultOpenProperty,
@@ -210,7 +218,11 @@ const BlockSuiteEditorImpl = ({
 
   useEffect(() => {
     const editor = affineEditorContainerProxy;
-    globalThis.currentEditor = editor;
+    // Embedded editors live inside an application-owned projection. They must
+    // not steal global editor commands from the surrounding primary document.
+    if (!contentOnly) {
+      globalThis.currentEditor = editor;
+    }
     const disposableGroup = new DisposableGroup();
     let canceled = false;
 
@@ -240,7 +252,7 @@ const BlockSuiteEditorImpl = ({
       canceled = true;
       disposableGroup.dispose();
     };
-  }, [affineEditorContainerProxy, onEditorReady, page, server]);
+  }, [affineEditorContainerProxy, contentOnly, onEditorReady, page, server]);
 
   return (
     <div
@@ -254,11 +266,13 @@ const BlockSuiteEditorImpl = ({
       )}
       style={style}
       data-affine-editor-container
+      data-content-only={contentOnly || undefined}
       ref={rootRef}
     >
       {mode === 'page' ? (
         <BlocksuiteDocEditor
           shared={shared}
+          contentOnly={contentOnly}
           page={page}
           ref={docRef}
           readonly={readonly}

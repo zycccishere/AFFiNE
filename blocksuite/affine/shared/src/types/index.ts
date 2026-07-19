@@ -47,6 +47,11 @@ export type AffineTextStyleAttributes = {
 
 export type AffineTextAttributes = AffineTextStyleAttributes & {
   link?: string | null;
+  /**
+   * Preserves whether an absolute local-file link was entered with Markdown's
+   * image/embed syntax (`![]()`) or normal link syntax (`[]()`).
+   */
+  localFileMode?: 'link' | 'preview' | null;
   reference?:
     | ({
         type: 'Subpage' | 'LinkedPage';

@@ -823,10 +823,25 @@ jobs:
           extra-flags: workspaces focus @affine/monorepo @affine/electron-renderer @affine/nbstore @toeverything/infra
           electron-install: false
           full-cache: true
+      - name: Restore source-controlled Yarn configuration
+        shell: bash
+        run: |
+          # setup-node temporarily changes install-layout settings. The
+          # renderer producer and desktop consumer must fingerprint the same
+          # source tree after their dependency layouts have been materialized.
+          git restore --source=HEAD --worktree -- .yarnrc.yml
+          git diff --exit-code -- .yarnrc.yml
       - name: Build Electron renderer
-        run: yarn affine @affine/electron-renderer build
+        run: |
+          node -e "require('node:fs').rmSync('packages/frontend/apps/electron-renderer/dist',{recursive:true,force:true})"
+          yarn affine @affine/electron-renderer build
         env:
           DISTRIBUTION: desktop
+      - name: Record renderer producer receipt
+        run: >-
+          node packages/frontend/apps/electron/scripts/build-provenance.ts
+          record-renderer
+          --root packages/frontend/apps/electron-renderer/dist
       - name: zip web
         run: tar -czf dist.tar.gz --directory=packages/frontend/apps/electron-renderer/dist .
       - name: Upload web artifact
@@ -1420,6 +1435,12 @@ jobs:
           hard-link-nm: false
           enableScripts: false
 
+      - name: Restore source-controlled Yarn configuration
+        shell: bash
+        run: |
+          git restore --source=HEAD --worktree -- .yarnrc.yml
+          git diff --exit-code -- .yarnrc.yml
+
       - name: Setup filename
         id: filename
         shell: bash
@@ -1444,7 +1465,14 @@ jobs:
           path: packages/frontend/apps/electron/resources/web-static
 
       - name: Build Desktop Layers
-        run: yarn affine @affine/electron build
+        run: |
+          node -e "require('node:fs').rmSync('packages/frontend/apps/electron/dist',{recursive:true,force:true})"
+          yarn affine @affine/electron build
+
+      - name: Record Electron producer receipt
+        run: >-
+          node packages/frontend/apps/electron/scripts/build-provenance.ts
+          record-electron
 
       - name: Run desktop tests
         if: ${{ matrix.spec.os == 'ubuntu-latest' }}
@@ -1495,8 +1523,16 @@ jobs:
 
       - name: Output check
         if: ${{ matrix.spec.os == 'macos-latest' && matrix.spec.arch == 'arm64' }}
+        shell: bash
         run: |
-          yarn affine @affine/electron node ./scripts/macos-arm64-output-check.ts
+          set -euo pipefail
+          source_app="packages/frontend/apps/electron/out/canary/AFFiNE-canary-darwin-arm64/AFFiNE-canary.app"
+          staged_app="$RUNNER_TEMP/AFFiNE-canary-deploy-check.app"
+          rm -rf "$staged_app"
+          /usr/bin/ditto "$source_app" "$staged_app"
+          yarn affine @affine/electron node ./scripts/macos-arm64-output-check.ts \
+            --app "$staged_app" \
+            --reference-app "$source_app"
 
       - name: Upload test results
         if: always()

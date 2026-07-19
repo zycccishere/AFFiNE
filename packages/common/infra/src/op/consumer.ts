@@ -1,6 +1,15 @@
 import EventEmitter2 from 'eventemitter2';
 import { pick } from 'lodash-es';
-import { defer, from, fromEvent, Observable, of, take, takeUntil } from 'rxjs';
+import type { Observable } from 'rxjs';
+import {
+  defer,
+  from,
+  fromEvent,
+  isObservable,
+  of,
+  take,
+  takeUntil,
+} from 'rxjs';
 
 import { MANUALLY_STOP } from '../utils';
 import {
@@ -108,6 +117,14 @@ function serializeError(error: unknown): Error {
 
 interface OpCallContext {
   signal: AbortSignal;
+}
+
+function isPromiseLike<T>(value: unknown): value is PromiseLike<T> {
+  return (
+    (typeof value === 'object' || typeof value === 'function') &&
+    value !== null &&
+    typeof (value as PromiseLike<T>).then === 'function'
+  );
 }
 
 export type OpHandler<Ops extends OpSchema, Op extends OpNames<Ops>> = (
@@ -257,10 +274,14 @@ export class OpConsumer<Ops extends OpSchema> extends AutoMessageHandler {
       const ret$ = handler(op.payload, { signal });
 
       let ob$: Observable<any>;
-      if (ret$ instanceof Promise) {
-        ob$ = from(ret$);
-      } else if (ret$ instanceof Observable) {
+      // Do not use instanceof here. A handler may be bundled with a different
+      // physical RxJS copy (or create a Promise in another realm). In that
+      // case instanceof fails and the Observable/Promise itself gets sent over
+      // MessagePort, where its functions cannot be structured-cloned.
+      if (isObservable(ret$)) {
         ob$ = ret$;
+      } else if (isPromiseLike(ret$)) {
+        ob$ = from(ret$);
       } else {
         ob$ = of(ret$);
       }

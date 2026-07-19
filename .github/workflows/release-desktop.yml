@@ -60,6 +60,12 @@ jobs:
           app-version: ${{ inputs.app-version }}
       - name: Setup Node.js
         uses: ./.github/actions/setup-node
+      - name: Restore source-controlled Yarn configuration
+        shell: bash
+        run: |
+          # Dependency-layout overrides are installation state, not source.
+          git restore --source=HEAD --worktree -- .yarnrc.yml
+          git diff --exit-code -- .yarnrc.yml
       - name: Setup @sentry/cli
         uses: ./.github/actions/setup-sentry
       - name: generate-assets
@@ -175,7 +181,6 @@ jobs:
       SENTRY_ORG: ${{ secrets.SENTRY_ORG }}
       SENTRY_PROJECT: 'affine'
       SENTRY_RELEASE: ${{ inputs.app-version }}
-      SKIP_GENERATE_ASSETS: 1
       TS_RS_EXPERIMENT: this_is_unstable_software
     steps:
       - uses: actions/checkout@v6
@@ -196,6 +201,12 @@ jobs:
         env:
           npm_config_arch: ${{ matrix.spec.arch }}
 
+      - name: Restore source-controlled Yarn configuration
+        shell: bash
+        run: |
+          git restore --source=HEAD --worktree -- .yarnrc.yml
+          git diff --exit-code -- .yarnrc.yml
+
       - name: Build AFFiNE native
         uses: ./.github/actions/build-rust
         with:
@@ -209,7 +220,14 @@ jobs:
           path: packages/frontend/apps/electron/resources/web-static
 
       - name: Build Desktop Layers
-        run: yarn affine @affine/electron build
+        run: |
+          node -e "require('node:fs').rmSync('packages/frontend/apps/electron/dist',{recursive:true,force:true})"
+          yarn affine @affine/electron build
+
+      - name: Record Electron producer receipt
+        run: >-
+          node packages/frontend/apps/electron/scripts/build-provenance.ts
+          record-electron
 
       - name: Remove nbstore node_modules
         shell: bash

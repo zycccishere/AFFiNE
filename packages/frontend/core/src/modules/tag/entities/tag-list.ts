@@ -2,17 +2,20 @@ import { Entity, LiveData } from '@toeverything/infra';
 
 import type { DocsService } from '../../doc';
 import { Tag } from '../entities/tag';
+import type { TagDeleteMiddleware } from '../providers/tag-delete-middleware';
 import type { TagStore } from '../stores/tag';
 
 export class TagList extends Entity {
   constructor(
     private readonly store: TagStore,
-    private readonly docs: DocsService
+    private readonly docs: DocsService,
+    private readonly deleteMiddlewares: TagDeleteMiddleware[]
   ) {
     super();
   }
 
   private readonly pool = new Map<string, Tag>();
+  private readonly deleteFlights = new Map<string, Promise<boolean>>();
 
   readonly tags$ = LiveData.from(this.store.watchTagIds(), []).map(ids => {
     return ids.map(id => {
@@ -32,8 +35,57 @@ export class TagList extends Entity {
     return newTag;
   }
 
-  deleteTag(tagId: string) {
-    this.store.deleteTag(tagId);
+  deleteTag(tagId: string): Promise<boolean> {
+    const running = this.deleteFlights.get(tagId);
+    if (running) return running;
+
+    let promise: Promise<boolean>;
+    promise = this.deleteTagInternal(tagId).finally(() => {
+      if (this.deleteFlights.get(tagId) === promise) {
+        this.deleteFlights.delete(tagId);
+      }
+    });
+    this.deleteFlights.set(tagId, promise);
+    return promise;
+  }
+
+  private async deleteTagInternal(tagId: string) {
+    const started: TagDeleteMiddleware[] = [];
+    try {
+      for (const middleware of this.deleteMiddlewares) {
+        await middleware.beforeDeleteTag(tagId);
+        started.push(middleware);
+      }
+      this.store.deleteTag(tagId);
+    } catch (error) {
+      for (const middleware of started.reverse()) {
+        try {
+          await middleware.afterDeleteTag?.(tagId, false);
+        } catch (rollbackError) {
+          console.error('Failed to roll back tag deletion lifecycle', {
+            tagId,
+            rollbackError,
+          });
+        }
+      }
+      console.error('Failed to archive tag journal sections before deletion', {
+        tagId,
+        error,
+      });
+      return false;
+    }
+
+    for (const middleware of started) {
+      try {
+        await middleware.afterDeleteTag?.(tagId, true);
+      } catch (error) {
+        console.error('Failed to finalize tag deletion lifecycle', {
+          tagId,
+          error,
+        });
+      }
+    }
+    return true;
   }
 
   tagsByPageId$(pageId: string) {

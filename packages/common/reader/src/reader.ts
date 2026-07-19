@@ -45,6 +45,10 @@ export interface BlockDocumentInfo {
     databaseName?: string;
     displayMode?: string;
     noteBlockId?: string;
+    /** Stable list semantics used by projections that verify index snapshots. */
+    listType?: string;
+    checked?: boolean;
+    todoMetadata?: string;
   };
   yblock: YMap<any>;
   markdownPreview?: string;
@@ -57,6 +61,23 @@ const bookmarkFlavours = new Set([
   'affine:embed-github',
   'affine:embed-loom',
 ]);
+
+/**
+ * Keep todo projection fields in the stored, non-searchable `additional`
+ * payload. Most list blocks do not receive a markdown preview, so candidate
+ * confirmation cannot otherwise notice a checked/type/metadata transition
+ * that happens while a workspace-wide projection is being read.
+ */
+const todoIndexMetadata = (block: YMap<any>) => {
+  return JSON.stringify({
+    version: 1,
+    dueKind: block.get('prop:dueKind'),
+    dueDate: block.get('prop:dueDate'),
+    dueAt: block.get('prop:dueAt'),
+    dueTimezone: block.get('prop:dueTimezone'),
+    completedAt: block.get('prop:completedAt'),
+  });
+};
 
 const collectInlineReferences = (
   deltas: DeltaInsert<AffineTextAttributes>[]
@@ -668,6 +689,19 @@ export async function readAllBlocksFromDoc({
         flavour === 'affine:paragraph' && parentFlavour === 'affine:database' // if block is a database row
           ? parentBlock?.get('prop:title')?.toString()
           : undefined;
+      const listType =
+        flavour === 'affine:list'
+          ? block.get('prop:type')?.toString()
+          : undefined;
+      const listAdditional =
+        flavour === 'affine:list'
+          ? {
+              listType,
+              checked: block.get('prop:checked') === true,
+              todoMetadata:
+                listType === 'todo' ? todoIndexMetadata(block) : undefined,
+            }
+          : undefined;
 
       blockDocuments.push({
         ...commonBlockProps,
@@ -682,7 +716,11 @@ export async function readAllBlocksFromDoc({
         ),
         parentFlavour,
         parentBlockId,
-        additional: { ...commonBlockProps.additional, databaseName },
+        additional: {
+          ...commonBlockProps.additional,
+          databaseName,
+          ...listAdditional,
+        },
       });
 
       if (maxSummaryLength > 0) {

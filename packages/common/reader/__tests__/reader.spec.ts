@@ -242,3 +242,62 @@ test('should index references from database rich-text cells', async () => {
     JSON.stringify({ docId: 'target-doc', mode: 'page' }),
   ]);
 });
+
+test('stores stable list semantics even when no markdown preview is generated', async () => {
+  const doc = new YDoc({ guid: 'todo-doc' });
+  const blocks = doc.getMap('blocks');
+
+  const pageTitle = new YText();
+  pageTitle.insert(0, 'Todos');
+  const page = new YMap();
+  page.set('sys:id', 'page');
+  page.set('sys:flavour', 'affine:page');
+  page.set('sys:children', YArray.from(['note']));
+  page.set('prop:title', pageTitle);
+  blocks.set('page', page);
+
+  const note = new YMap();
+  note.set('sys:id', 'note');
+  note.set('sys:flavour', 'affine:note');
+  note.set('sys:children', YArray.from(['todo']));
+  note.set('prop:displayMode', 'page');
+  blocks.set('note', note);
+
+  const text = new YText();
+  text.insert(0, 'Indexed task');
+  const todo = new YMap();
+  todo.set('sys:id', 'todo');
+  todo.set('sys:flavour', 'affine:list');
+  todo.set('sys:children', new YArray());
+  todo.set('prop:text', text);
+  todo.set('prop:type', 'todo');
+  todo.set('prop:checked', false);
+  todo.set('prop:dueKind', 'date');
+  todo.set('prop:dueDate', '2026-07-20');
+  blocks.set('todo', todo);
+
+  const before = await readAllBlocksFromDoc({
+    ydoc: doc,
+    spaceId: 'test-space',
+  });
+  const beforeTodo = before?.blocks.find(block => block.blockId === 'todo');
+  expect(beforeTodo?.markdownPreview).toBeUndefined();
+  expect(beforeTodo?.additional).toMatchObject({
+    listType: 'todo',
+    checked: false,
+  });
+  expect(JSON.parse(beforeTodo?.additional?.todoMetadata ?? '')).toMatchObject({
+    version: 1,
+    dueKind: 'date',
+    dueDate: '2026-07-20',
+  });
+
+  todo.set('prop:checked', true);
+  const after = await readAllBlocksFromDoc({
+    ydoc: doc,
+    spaceId: 'test-space',
+  });
+  const afterTodo = after?.blocks.find(block => block.blockId === 'todo');
+  expect(afterTodo?.additional?.checked).toBe(true);
+  expect(afterTodo?.additional).not.toEqual(beforeTodo?.additional);
+});

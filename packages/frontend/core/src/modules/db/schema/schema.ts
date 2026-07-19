@@ -31,7 +31,27 @@ export const AFFiNE_WORKSPACE_DB_SCHEMA = {
     integrationType: integrationType.optional(),
     createdBy: f.string().optional(),
     updatedBy: f.string().optional(),
+    systemType: f.string().optional(),
+    hidden: f.boolean().optional(),
+    tagJournalSectionId: f.string().optional(),
+    ownerTagId: f.string().optional(),
+    journalDate: f.string().optional(),
   }),
+  tagJournalSections: {
+    sectionId: f.string().primaryKey(),
+    version: f.number(),
+    tagId: f.string(),
+    dateKey: f.string(),
+    timezone: f.enum('Asia/Shanghai'),
+    contentDocId: f.string(),
+    state: f.enum('active', 'archived', 'orphaned'),
+    createdAt: f.number(),
+    updatedAt: f.number(),
+    /** Start of a continuously empty, remotely synchronized observation. */
+    emptySince: f.number().optional(),
+    /** Yjs state-vector fingerprint observed at `emptySince`. */
+    emptyContentVersion: f.string().optional(),
+  },
   docCustomPropertyInfo: {
     id: f.string().primaryKey().optional().default(nanoid),
     name: f.string().optional(),
@@ -58,6 +78,9 @@ export const AFFiNE_WORKSPACE_DB_SCHEMA = {
 export type AFFiNEWorkspaceDbSchema = typeof AFFiNE_WORKSPACE_DB_SCHEMA;
 
 export type DocProperties = ORMEntity<AFFiNEWorkspaceDbSchema['docProperties']>;
+export type TagJournalSectionDBRecord = ORMEntity<
+  AFFiNEWorkspaceDbSchema['tagJournalSections']
+>;
 export type DocCustomPropertyInfo = ORMEntity<
   AFFiNEWorkspaceDbSchema['docCustomPropertyInfo']
 >;

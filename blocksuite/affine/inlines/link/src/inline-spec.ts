@@ -11,6 +11,11 @@ export const LinkInlineSpecExtension =
       name: 'link',
       schema: z.object({
         link: z.string().optional().nullable().catch(undefined),
+        localFileMode: z
+          .enum(['link', 'preview'])
+          .optional()
+          .nullable()
+          .catch(undefined),
       }),
       match: delta => {
         return !!delta.attributes?.link;

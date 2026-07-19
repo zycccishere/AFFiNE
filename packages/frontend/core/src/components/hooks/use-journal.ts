@@ -1,10 +1,7 @@
 import { DocsService } from '@affine/core/modules/doc';
 import { EditorSettingService } from '@affine/core/modules/editor-setting';
-import {
-  JOURNAL_DATE_FORMAT,
-  JournalService,
-  type MaybeDate,
-} from '@affine/core/modules/journal';
+import { JournalService, type MaybeDate } from '@affine/core/modules/journal';
+import { getShanghaiDateKey } from '@affine/core/modules/tag-journal';
 import type { WorkbenchOpenOptions } from '@affine/core/modules/workbench/entities/workbench';
 import { i18nTime } from '@affine/i18n';
 import { track } from '@affine/track';
@@ -77,8 +74,7 @@ export const useJournalRouteHelper = () => {
    */
   const openToday = useCallback(
     (options: WorkbenchOpenOptions) => {
-      const date = dayjs().format(JOURNAL_DATE_FORMAT);
-      return openJournal(date, options);
+      return openJournal(getShanghaiDateKey(), options);
     },
     [openJournal]
   );
@@ -107,9 +103,8 @@ export const useJournalInfoHelper = (pageId?: string | null) => {
 
   const isPageTodayJournal = useCallback(
     (pageId: string) => {
-      const date = dayjs().format(JOURNAL_DATE_FORMAT);
       const d = journalService.journalDate$(pageId).value;
-      return isPageJournal(pageId) && d === date;
+      return isPageJournal(pageId) && d === getShanghaiDateKey();
     },
     [isPageJournal, journalService]
   );

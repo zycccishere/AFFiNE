@@ -65,8 +65,14 @@ export const actionDefinitions = {
           }
         | undefined;
       return {
-        docs: contexts?.docs,
-        files: contexts?.files,
+        docs:
+          Array.isArray(contexts?.docs) && contexts.docs.length === 0
+            ? undefined
+            : contexts?.docs,
+        files:
+          Array.isArray(contexts?.files) && contexts.files.length === 0
+            ? undefined
+            : contexts?.files,
         selectedSnapshot: contexts?.selectedSnapshot,
         selectedMarkdown: contexts?.selectedMarkdown,
         html: contexts?.html,

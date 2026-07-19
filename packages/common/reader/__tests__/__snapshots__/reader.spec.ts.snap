@@ -1246,9 +1246,12 @@ exports[`should read doc blocks work 1`] = `
     },
     {
       "additional": {
+        "checked": false,
         "databaseName": undefined,
         "displayMode": "page",
+        "listType": "bulleted",
         "noteBlockId": "6lDiuDqZGL",
+        "todoMetadata": undefined,
       },
       "blockId": "xFrrdiP3-V",
       "content": "Quip & Notion with their great concept of "everything is a block"",
@@ -1272,9 +1275,12 @@ exports[`should read doc blocks work 1`] = `
     },
     {
       "additional": {
+        "checked": false,
         "databaseName": undefined,
         "displayMode": "page",
+        "listType": "bulleted",
         "noteBlockId": "6lDiuDqZGL",
+        "todoMetadata": undefined,
       },
       "blockId": "Tp9xyN4Okl",
       "content": "Trello with their Kanban",
@@ -1298,9 +1304,12 @@ exports[`should read doc blocks work 1`] = `
     },
     {
       "additional": {
+        "checked": false,
         "databaseName": undefined,
         "displayMode": "page",
+        "listType": "bulleted",
         "noteBlockId": "6lDiuDqZGL",
+        "todoMetadata": undefined,
       },
       "blockId": "K_4hUzKZFQ",
       "content": "Airtable & Miro with their no-code programable datasheets",
@@ -1324,9 +1333,12 @@ exports[`should read doc blocks work 1`] = `
     },
     {
       "additional": {
+        "checked": false,
         "databaseName": undefined,
         "displayMode": "page",
+        "listType": "bulleted",
         "noteBlockId": "6lDiuDqZGL",
+        "todoMetadata": undefined,
       },
       "blockId": "QwMzON2s7x",
       "content": "Miro & Whimiscal with their edgeless visual whiteboard",
@@ -1350,9 +1362,12 @@ exports[`should read doc blocks work 1`] = `
     },
     {
       "additional": {
+        "checked": false,
         "databaseName": undefined,
         "displayMode": "page",
+        "listType": "bulleted",
         "noteBlockId": "6lDiuDqZGL",
+        "todoMetadata": undefined,
       },
       "blockId": "FFVmit6u1T",
       "content": "Remnote & Capacities with their object-based tag system",
@@ -2937,9 +2952,12 @@ exports[`should read doc blocks work without root doc 1`] = `
     },
     {
       "additional": {
+        "checked": false,
         "databaseName": undefined,
         "displayMode": "page",
+        "listType": "bulleted",
         "noteBlockId": "6lDiuDqZGL",
+        "todoMetadata": undefined,
       },
       "blockId": "xFrrdiP3-V",
       "content": "Quip & Notion with their great concept of "everything is a block"",
@@ -2963,9 +2981,12 @@ exports[`should read doc blocks work without root doc 1`] = `
     },
     {
       "additional": {
+        "checked": false,
         "databaseName": undefined,
         "displayMode": "page",
+        "listType": "bulleted",
         "noteBlockId": "6lDiuDqZGL",
+        "todoMetadata": undefined,
       },
       "blockId": "Tp9xyN4Okl",
       "content": "Trello with their Kanban",
@@ -2989,9 +3010,12 @@ exports[`should read doc blocks work without root doc 1`] = `
     },
     {
       "additional": {
+        "checked": false,
         "databaseName": undefined,
         "displayMode": "page",
+        "listType": "bulleted",
         "noteBlockId": "6lDiuDqZGL",
+        "todoMetadata": undefined,
       },
       "blockId": "K_4hUzKZFQ",
       "content": "Airtable & Miro with their no-code programable datasheets",
@@ -3015,9 +3039,12 @@ exports[`should read doc blocks work without root doc 1`] = `
     },
     {
       "additional": {
+        "checked": false,
         "databaseName": undefined,
         "displayMode": "page",
+        "listType": "bulleted",
         "noteBlockId": "6lDiuDqZGL",
+        "todoMetadata": undefined,
       },
       "blockId": "QwMzON2s7x",
       "content": "Miro & Whimiscal with their edgeless visual whiteboard",
@@ -3041,9 +3068,12 @@ exports[`should read doc blocks work without root doc 1`] = `
     },
     {
       "additional": {
+        "checked": false,
         "databaseName": undefined,
         "displayMode": "page",
+        "listType": "bulleted",
         "noteBlockId": "6lDiuDqZGL",
+        "todoMetadata": undefined,
       },
       "blockId": "FFVmit6u1T",
       "content": "Remnote & Capacities with their object-based tag system",

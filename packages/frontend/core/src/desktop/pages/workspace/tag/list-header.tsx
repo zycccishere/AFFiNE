@@ -37,8 +37,6 @@ export const TagListHeader = ({ tag }: { tag: Tag }) => {
           <TagSelector currentTag={tag} />
         </div>
       </div>
-
-      <div className={styles.headerActions}></div>
     </header>
   );
 };

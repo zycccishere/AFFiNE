@@ -36,7 +36,9 @@ export function patchQuickSearchService(framework: FrameworkProvider) {
           [
             framework.createEntity(RecentDocsQuickSearchSession),
             framework.createEntity(CreationQuickSearchSession),
-            framework.createEntity(DocsQuickSearchSession),
+            framework.createEntity(DocsQuickSearchSession, {
+              includeTagJournal: false,
+            }),
             framework.createEntity(LinksQuickSearchSession),
             framework.createEntity(ExternalLinksQuickSearchSession),
             framework.createEntity(JournalsQuickSearchSession),

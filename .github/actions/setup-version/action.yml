@@ -7,6 +7,9 @@ inputs:
   ios-app-version:
     description: 'iOS App Store Version (Optional, use App version if empty)'
     required: false
+  release-date:
+    description: 'Release date in YYYY-MM-DD (optional; defaults to the checked-out commit date)'
+    required: false
 runs:
   using: 'composite'
   steps:
@@ -14,4 +17,5 @@ runs:
       shell: bash
       env:
         IOS_APP_VERSION: ${{ inputs.ios-app-version }}
+        AFFINE_RELEASE_DATE: ${{ inputs.release-date }}
       run: ./scripts/set-version.sh ${{ inputs.app-version }}

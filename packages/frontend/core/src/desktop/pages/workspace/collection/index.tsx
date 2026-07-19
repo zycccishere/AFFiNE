@@ -81,6 +81,12 @@ export const CollectionDetail = ({
             method: 'is',
             value: 'false',
           },
+          {
+            type: 'system',
+            key: 'hidden-system-doc',
+            method: 'is',
+            value: 'false',
+          },
         ],
       })
       .subscribe({

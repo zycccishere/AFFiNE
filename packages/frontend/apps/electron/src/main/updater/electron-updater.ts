@@ -10,13 +10,16 @@ import { WindowsUpdater } from './windows-updater';
 const mode = process.env.NODE_ENV;
 const isDev = mode === 'development';
 
-// skip auto update in dev mode & internal
-const disabled = buildType === 'internal' || isDev;
+// A custom build must never replace itself with an upstream AFFiNE release.
+// Keep this as a source-level build invariant: Finder launches do not inherit
+// env.sh, so a runtime environment check would silently re-enable updates.
+const disabled = true;
 
 export const autoUpdater =
   process.platform === 'win32' ? new WindowsUpdater() : defaultAutoUpdater;
 
 export const quitAndInstall = async () => {
+  if (disabled) return;
   autoUpdater.quitAndInstall();
 };
 
@@ -30,8 +33,8 @@ export type UpdaterConfig = {
 };
 
 const config: UpdaterConfig = {
-  autoCheckUpdate: true,
-  autoDownloadUpdate: true,
+  autoCheckUpdate: false,
+  autoDownloadUpdate: false,
 };
 
 export const getConfig = (): UpdaterConfig => {
@@ -39,6 +42,15 @@ export const getConfig = (): UpdaterConfig => {
 };
 
 export const setConfig = (newConfig: Partial<UpdaterConfig> = {}): void => {
+  if (disabled) {
+    Object.assign(config, {
+      autoCheckUpdate: false,
+      autoDownloadUpdate: false,
+    });
+    logger.info('Updater disabled for custom build');
+    return;
+  }
+
   configured = true;
 
   Object.assign(config, newConfig);

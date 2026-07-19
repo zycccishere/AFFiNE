@@ -25,6 +25,10 @@ const logger = new DebugLogger('DocsService');
 export class DocsService extends Service {
   list = this.framework.createEntity(DocRecordList);
 
+  get propertiesReady$() {
+    return this.docPropertiesStore.isLoaded$;
+  }
+
   pool = new ObjectPool<string, Doc>({
     onDelete(obj) {
       obj.scope.dispose();

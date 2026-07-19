@@ -12,6 +12,7 @@ import {
   createCopilotMessageMutation,
   createCopilotSessionMutation,
   createCopilotSessionWithHistoryMutation,
+  createMcpCredentialMutation,
   forkCopilotSessionMutation,
   getCopilotHistoriesQuery,
   getCopilotHistoryIdsQuery,
@@ -99,8 +100,21 @@ export class CopilotClient {
       url: string,
       eventSourceInitDict?: EventSourceInit
     ) => EventSource,
-    readonly realtime?: Pick<NbstoreService['realtime'], 'request'>
+    readonly realtime?: Pick<NbstoreService['realtime'], 'request'>,
+    readonly baseUrl?: string
   ) {}
+
+  async createMcpCredential(
+    input: RequestOptions<
+      typeof createMcpCredentialMutation
+    >['variables']['input']
+  ) {
+    const res = await this.gql({
+      query: createMcpCredentialMutation,
+      variables: { input },
+    });
+    return res.createMcpCredential;
+  }
 
   async createSession(
     options: OptionsField<typeof createCopilotSessionMutation>

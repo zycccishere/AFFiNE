@@ -8,7 +8,7 @@ import {
 import type { CopilotClient } from './copilot-client';
 
 function isElectronBuild() {
-  return typeof BUILD_CONFIG !== 'undefined' && BUILD_CONFIG.isElectron;
+  return BUILD_CONFIG.isElectron;
 }
 
 function byokStorageApi(): ClientHandler['byokStorage'] | undefined {

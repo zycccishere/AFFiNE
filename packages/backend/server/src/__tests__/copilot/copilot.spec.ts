@@ -17,6 +17,7 @@ import {
 } from '../../base';
 import { ConfigModule } from '../../base/config';
 import { AuthService } from '../../core/auth';
+import { DocReader } from '../../core/doc';
 import { QuotaModule } from '../../core/quota';
 import { QuotaStateService } from '../../core/quota/state';
 import { StorageModule, WorkspaceBlobStorage } from '../../core/storage';
@@ -289,7 +290,7 @@ test('MCP credentials stay bound to their endpoint, workspace, and profile', asy
   const server = await mcpProvider.for(userId, ws.id, McpAccessMode.READ_ONLY);
   t.deepEqual(
     server.tools.map(tool => tool.name),
-    ['read_document', 'semantic_search', 'keyword_search']
+    ['read_document', 'semantic_search', 'keyword_search', 'blob_read']
   );
 
   const rotated = await mcpCredentials.rotate(
@@ -322,6 +323,214 @@ test('MCP credentials stay bound to their endpoint, workspace, and profile', asy
     data: { expiresAt: new Date(0) },
   });
   await t.throwsAsync(mcpCredentials.authenticate(disabled.token, ws.id));
+});
+
+test('workspace MCP exposes write tools and context-scoped attachment reads', async t => {
+  const { context, mcpProvider, workspace } = t.context;
+  const ws = await workspace.create(userId);
+  const getFileContent = Sinon.stub().resolves('first attachment chunk');
+  Sinon.stub(context, 'getOwnedContext').resolves({
+    files: [
+      {
+        id: 'file-1',
+        blobId: 'blob-1',
+        name: 'notes.pdf',
+        mimeType: 'application/pdf',
+        chunkSize: 2,
+        status: 'finished',
+      },
+    ],
+    blobs: [],
+    getBlobMetadata: Sinon.stub().resolves([]),
+    getFileContent,
+  } as any);
+
+  const previousNamespace = env.NAMESPACE;
+  // @ts-expect-error test-only namespace override
+  env.NAMESPACE = 'dev';
+  const server = await (async () => {
+    try {
+      return await mcpProvider.for(userId, ws.id, McpAccessMode.READ_WRITE);
+    } finally {
+      // @ts-expect-error restore test-only namespace override
+      env.NAMESPACE = previousNamespace;
+    }
+  })();
+  t.deepEqual(
+    server.tools.map(tool => tool.name),
+    [
+      'read_document',
+      'semantic_search',
+      'keyword_search',
+      'blob_read',
+      'create_document',
+      'update_document',
+      'update_document_meta',
+    ]
+  );
+
+  const blobRead = server.tools.find(tool => tool.name === 'blob_read')!;
+  const signal = new AbortController().signal;
+  const manifest = await blobRead.execute(
+    { contextId: 'context-1' },
+    { signal }
+  );
+  t.like(JSON.parse(manifest.content[0].text), {
+    attachments: [{ id: 'file-1', blobId: 'blob-1', name: 'notes.pdf' }],
+  });
+
+  const content = await blobRead.execute(
+    { contextId: 'context-1', blobId: 'blob-1' },
+    { signal }
+  );
+  t.like(JSON.parse(content.content[0].text), {
+    blobId: 'blob-1',
+    fileId: 'file-1',
+    chunk: 0,
+    chunkSize: 2,
+    hasMore: true,
+    content: 'first attachment chunk',
+  });
+  t.true(getFileContent.calledWith('file-1', 0));
+
+  const outsideContext = await blobRead.execute(
+    { contextId: 'context-1', blobId: 'blob-outside-context' },
+    { signal }
+  );
+  t.true(outsideContext.isError);
+});
+
+test('workspace MCP read_document reports markdown completeness diagnostics', async t => {
+  const { module, mcpProvider, workspace } = t.context;
+  const ws = await workspace.create(userId);
+  const reader = module.get(DocReader);
+  const getDocMarkdown = Sinon.stub(reader, 'getDocMarkdown');
+  getDocMarkdown.onFirstCall().resolves({
+    title: 'Unknown blocks',
+    markdown: '# Partially readable',
+    knownUnsupportedBlocks: [],
+    unknownBlocks: ['affine:future-block'],
+  });
+  getDocMarkdown.onSecondCall().resolves({
+    title: 'Known unsupported blocks',
+    markdown: '# Partially readable',
+    knownUnsupportedBlocks: ['affine:database'],
+    unknownBlocks: [],
+  });
+  getDocMarkdown.onThirdCall().resolves({
+    title: 'Lossless document',
+    markdown: '# Fully readable',
+    knownUnsupportedBlocks: [],
+    unknownBlocks: [],
+  });
+
+  const server = await mcpProvider.for(userId, ws.id, McpAccessMode.READ_ONLY);
+  const readDocument = server.tools.find(
+    tool => tool.name === 'read_document'
+  )!;
+  const signal = new AbortController().signal;
+
+  const unknownResult = await readDocument.execute(
+    { docId: 'doc-1' },
+    { signal }
+  );
+  t.deepEqual(JSON.parse(unknownResult.content[0].text), {
+    docId: 'doc-1',
+    title: 'Unknown blocks',
+    markdown: '# Partially readable',
+    partial: true,
+    lossless: false,
+    unknownBlocks: ['affine:future-block'],
+    knownUnsupportedBlocks: [],
+  });
+
+  const unsupportedResult = await readDocument.execute(
+    { docId: 'doc-2' },
+    { signal }
+  );
+  t.deepEqual(JSON.parse(unsupportedResult.content[0].text), {
+    docId: 'doc-2',
+    title: 'Known unsupported blocks',
+    markdown: '# Partially readable',
+    partial: true,
+    lossless: false,
+    unknownBlocks: [],
+    knownUnsupportedBlocks: ['affine:database'],
+  });
+
+  const losslessResult = await readDocument.execute(
+    { docId: 'doc-3' },
+    { signal }
+  );
+  t.deepEqual(JSON.parse(losslessResult.content[0].text), {
+    docId: 'doc-3',
+    title: 'Lossless document',
+    markdown: '# Fully readable',
+    partial: false,
+    lossless: true,
+    unknownBlocks: [],
+    knownUnsupportedBlocks: [],
+  });
+  t.true(getDocMarkdown.alwaysCalledWith(ws.id, Sinon.match.string, false));
+});
+
+test('workspace MCP does not abort a tool after a normal request body closes', async t => {
+  const { mcpCredentials, mcpProvider, workspace } = t.context;
+  const ws = await workspace.create(userId);
+  const issued = await mcpCredentials.create({
+    userId,
+    workspaceId: ws.id,
+    name: 'Async tool test',
+    accessMode: McpAccessMode.READ_ONLY,
+    expirationDays: 1,
+  });
+  const providerStub = Sinon.stub(mcpProvider, 'for').resolves({
+    name: 'test-workspace',
+    version: '1',
+    tools: [
+      {
+        name: 'delayed_read',
+        title: 'Delayed read',
+        description: 'Wait before checking cancellation',
+        inputSchema: {
+          type: 'object',
+          properties: {},
+          additionalProperties: false,
+        },
+        execute: async (_args, { signal }) => {
+          await new Promise(resolve => setTimeout(resolve, 25));
+          return {
+            isError: signal.aborted,
+            content: [
+              {
+                type: 'text' as const,
+                text: signal.aborted ? 'Request aborted.' : 'completed',
+              },
+            ],
+          };
+        },
+      },
+    ],
+  });
+
+  try {
+    const response = await t.context.module
+      .POST(`/api/workspaces/${ws.id}/mcp`)
+      .set('Authorization', `Bearer ${issued.token}`)
+      .send({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name: 'delayed_read', arguments: {} },
+      })
+      .expect(200);
+    t.like(response.body, {
+      result: { content: [{ type: 'text', text: 'completed' }] },
+    });
+    t.not(response.body.result.isError, true);
+  } finally {
+    providerStub.restore();
+  }
 });
 
 test('should reject context file uploads after workspace write access is revoked', async t => {

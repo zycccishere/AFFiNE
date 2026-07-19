@@ -17,13 +17,17 @@ import { WorkspacePropertySidebar } from '@affine/core/components/properties/sid
 import { TrashPageFooter } from '@affine/core/components/pure/trash-page-footer';
 import { TopTip } from '@affine/core/components/top-tip';
 import { ServerService } from '@affine/core/modules/cloud';
-import { DocService } from '@affine/core/modules/doc';
+import { DocService, DocsService } from '@affine/core/modules/doc';
 import { EditorService } from '@affine/core/modules/editor';
 import { FeatureFlagService } from '@affine/core/modules/feature-flag';
 import { GlobalContextService } from '@affine/core/modules/global-context';
 import { JournalService } from '@affine/core/modules/journal';
 import { PeekViewService } from '@affine/core/modules/peek-view';
 import { RecentDocsService } from '@affine/core/modules/quicksearch';
+import {
+  isValidTagJournalDateKey,
+  TagJournalSectionService,
+} from '@affine/core/modules/tag-journal';
 import {
   useIsActiveView,
   ViewBody,
@@ -59,10 +63,11 @@ import {
 import clsx from 'clsx';
 import { nanoid } from 'nanoid';
 import { memo, useCallback, useEffect, useRef, useState } from 'react';
-import { useParams } from 'react-router-dom';
+import { useParams, useSearchParams } from 'react-router-dom';
 import type { Subscription } from 'rxjs';
 
 import { PageNotFound } from '../../404';
+import { DailyJournalTagSectionsPanel } from '../tag-journal/sections-panel';
 import * as styles from './detail-page.css';
 import { DetailPageHeader } from './detail-page-header';
 import { DetailPageWrapper } from './detail-page-wrapper';
@@ -138,7 +143,7 @@ const DetailPageImpl = memo(function DetailPageImpl() {
   useEffect(() => {
     const disposables: Subscription[] = [];
     const openHandler = (params: AIChatParams | null) => {
-      if (!params) {
+      if (!params || params.host !== editorContainer?.host) {
         return;
       }
       workbench.openSidebar();
@@ -147,7 +152,7 @@ const DetailPageImpl = memo(function DetailPageImpl() {
     disposables.push(AIAppEvents.requestOpenWithChat.subscribe(openHandler));
     disposables.push(AIAppEvents.requestSendWithChat.subscribe(openHandler));
     return () => disposables.forEach(d => d.unsubscribe());
-  }, [activeSidebarTab, view, workbench]);
+  }, [activeSidebarTab, editorContainer, view, workbench]);
 
   useEffect(() => {
     if (isActiveView) {
@@ -187,7 +192,8 @@ const DetailPageImpl = memo(function DetailPageImpl() {
   useRegisterBlocksuiteEditorCommands(editor, isActiveView);
 
   const journalService = useService(JournalService);
-  const isJournal = !!useLiveData(journalService.journalDate$(doc.id));
+  const journalDate = useLiveData(journalService.journalDate$(doc.id));
+  const isJournal = !!journalDate;
 
   const onLoad = useCallback(
     (editorContainer: AffineEditorContainer) => {
@@ -350,6 +356,14 @@ const DetailPageImpl = memo(function DetailPageImpl() {
                 )}
               >
                 <PageDetailEditor onLoad={onLoad} readonly={readonly} />
+                {mode === 'page' && journalDate ? (
+                  <DailyJournalTagSectionsPanel
+                    dateKey={journalDate}
+                    chatTargetHost={
+                      enableAI ? editorContainer?.host : undefined
+                    }
+                  />
+                ) : null}
               </Scrollable.Viewport>
               <Scrollable.Scrollbar
                 className={clsx({
@@ -451,21 +465,95 @@ const DetailPageImpl = memo(function DetailPageImpl() {
   );
 });
 
+const TAG_JOURNAL_LINK_RESOLUTION_TIMEOUT_MS = 10_000;
+
 export const Component = () => {
   const params = useParams();
   const recentPages = useService(RecentDocsService);
+  const docsService = useService(DocsService);
+  const tagJournalService = useService(TagJournalSectionService);
+  const workbench = useService(WorkbenchService).workbench;
+  const [searchParams] = useSearchParams();
+  const pageId = params.pageId;
+  const tagJournalStorageReady = useLiveData(tagJournalService.storageReady$);
+  const record = useLiveData(docsService.list.doc$(pageId ?? ''));
+  const properties = useLiveData(record?.properties$);
+  const recordTrash = useLiveData(record?.trash$);
+  const hasTagJournalContentId =
+    pageId?.startsWith('tag-journal-content-v1-') === true;
+  const hasTagJournalContentMetadata =
+    properties?.systemType === 'tag-journal-section';
+  const isTagJournalContentCandidate =
+    hasTagJournalContentId || hasTagJournalContentMetadata;
+  const tagJournalOwnerTagId =
+    typeof properties?.ownerTagId === 'string' &&
+    properties.ownerTagId.length > 0
+      ? properties.ownerTagId
+      : undefined;
+  const tagJournalDate =
+    typeof properties?.journalDate === 'string' &&
+    isValidTagJournalDateKey(properties.journalDate)
+      ? properties.journalDate
+      : undefined;
+  const hasValidTagJournalRedirect =
+    !!pageId &&
+    tagJournalStorageReady &&
+    !recordTrash &&
+    !!properties &&
+    tagJournalOwnerTagId !== undefined &&
+    tagJournalDate !== undefined &&
+    tagJournalService.isActiveContentSource(pageId, properties);
+  const targetBlockId = searchParams.get('blockIds')?.split(',').find(Boolean);
+  const [timedOutTagJournalPageId, setTimedOutTagJournalPageId] = useState<
+    string | undefined
+  >();
+  const tagJournalLinkResolutionTimedOut = timedOutTagJournalPageId === pageId;
 
   useEffect(() => {
-    if (params.pageId) {
-      const pageId = params.pageId;
+    setTimedOutTagJournalPageId(undefined);
+    if (!pageId || !isTagJournalContentCandidate) return;
+    const timeout = window.setTimeout(
+      () => setTimedOutTagJournalPageId(pageId),
+      TAG_JOURNAL_LINK_RESOLUTION_TIMEOUT_MS
+    );
+    return () => window.clearTimeout(timeout);
+  }, [isTagJournalContentCandidate, pageId]);
+
+  useEffect(() => {
+    if (pageId && !isTagJournalContentCandidate) {
       localStorage.setItem('last_page_id', pageId);
 
       recentPages.addRecentDoc(pageId);
     }
-  }, [params, recentPages]);
+  }, [isTagJournalContentCandidate, pageId, recentPages]);
 
-  const pageId = params.pageId;
+  useEffect(() => {
+    if (
+      hasValidTagJournalRedirect &&
+      tagJournalOwnerTagId !== undefined &&
+      tagJournalDate !== undefined
+    ) {
+      workbench.open(
+        `/tag/${encodeURIComponent(tagJournalOwnerTagId)}/journal?date=${encodeURIComponent(tagJournalDate)}${targetBlockId ? `&blockId=${encodeURIComponent(targetBlockId)}` : ''}`,
+        { at: 'active', replaceHistory: true }
+      );
+    }
+  }, [
+    hasValidTagJournalRedirect,
+    tagJournalDate,
+    tagJournalOwnerTagId,
+    targetBlockId,
+    workbench,
+  ]);
+
   const canAccess = useGuard('Doc_Read', pageId ?? '');
+
+  if (isTagJournalContentCandidate) {
+    if (hasValidTagJournalRedirect || !tagJournalLinkResolutionTimedOut) {
+      return <PageDetailLoading />;
+    }
+    return <PageNotFound />;
+  }
 
   return pageId ? (
     <DetailPageWrapper

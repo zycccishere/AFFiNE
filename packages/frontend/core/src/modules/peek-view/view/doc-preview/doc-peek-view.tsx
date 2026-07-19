@@ -128,7 +128,7 @@ function DocPeekPreviewEditor({
   useEffect(() => {
     const disposables: Subscription[] = [];
     const openHandler = (params: AIChatParams | null) => {
-      if (!params) {
+      if (!params || params.host !== editorElement?.host) {
         return;
       }
       if (doc) {
@@ -140,7 +140,7 @@ function DocPeekPreviewEditor({
     disposables.push(AIAppEvents.requestOpenWithChat.subscribe(openHandler));
     disposables.push(AIAppEvents.requestSendWithChat.subscribe(openHandler));
     return () => disposables.forEach(d => d.unsubscribe());
-  }, [doc, peekView, workbench, workspace.id]);
+  }, [doc, editorElement, peekView, workbench, workspace.id]);
 
   const openOutlinePanel = useCallback(() => {
     workbench.openDoc(doc.id);

@@ -4,10 +4,11 @@ import {
   type WeekDatePickerHandle,
 } from '@affine/component';
 import { BlocksuiteEditorJournalDocTitleUI } from '@affine/core/blocksuite/block-suite-editor/journal-doc-title';
+import { JournalService } from '@affine/core/modules/journal';
 import {
-  JOURNAL_DATE_FORMAT,
-  JournalService,
-} from '@affine/core/modules/journal';
+  getShanghaiDateKey,
+  isValidTagJournalDateKey,
+} from '@affine/core/modules/tag-journal';
 import {
   ViewBody,
   ViewHeader,
@@ -19,19 +20,20 @@ import {
 import { useI18n } from '@affine/i18n';
 import { TodayIcon } from '@blocksuite/icons/rc';
 import { useLiveData, useService } from '@toeverything/infra';
-import dayjs from 'dayjs';
 import type { Location } from 'history';
 import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 
 import { AllDocSidebarTabs } from '../layouts/all-doc-sidebar-tabs';
+import { DailyJournalTagSectionsPanel } from '../tag-journal/sections-panel';
+import { useShanghaiToday } from '../tag-journal/use-shanghai-today';
 import * as styles from './index.css';
 
 export function getDateFromUrl(location: Location) {
   const searchParams = new URLSearchParams(location.search);
-  const date = searchParams.get('date')
-    ? dayjs(searchParams.get('date'))
-    : dayjs();
-  return date.format(JOURNAL_DATE_FORMAT);
+  const requestedDate = searchParams.get('date');
+  return requestedDate && isValidTagJournalDateKey(requestedDate)
+    ? requestedDate
+    : getShanghaiDateKey();
 }
 
 export const JournalPlaceholder = ({ dateString }: { dateString: string }) => {
@@ -51,7 +53,11 @@ export const JournalPlaceholder = ({ dateString }: { dateString: string }) => {
   }, [dateString, journalService, redirecting, workbench]);
 
   return (
-    <div className={styles.body} data-mobile={BUILD_CONFIG.isMobileEdition}>
+    <div
+      className={`affine-page-viewport ${styles.body}`}
+      data-mobile={BUILD_CONFIG.isMobileEdition}
+      data-journal-placeholder-viewport
+    >
       <div className={styles.content}>
         <BlocksuiteEditorJournalDocTitleUI
           date={dateString}
@@ -73,6 +79,7 @@ export const JournalPlaceholder = ({ dateString }: { dateString: string }) => {
           </Button>
         </div>
       </div>
+      <DailyJournalTagSectionsPanel dateKey={dateString} />
     </div>
   );
 };
@@ -88,7 +95,7 @@ export const JournalsPageWithConfirmation = () => {
   const view = useService(ViewService).view;
   const location = useLiveData(view.location$);
   const dateString = getDateFromUrl(location);
-  const todayString = dayjs().format(JOURNAL_DATE_FORMAT);
+  const todayString = useShanghaiToday();
   const isToday = dateString === todayString;
 
   const [ready, setReady] = useState(false);

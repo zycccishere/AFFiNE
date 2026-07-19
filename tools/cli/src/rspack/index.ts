@@ -29,6 +29,59 @@ const hasSentryBuildEnvs = () =>
     process.env.SENTRY_PROJECT
   );
 
+/**
+ * Runtime packages whose object/class identity is shared across workspace
+ * boundaries. Yarn's node-modules linker can install identical copies under
+ * individual workspaces; bundling those copies independently breaks hooks,
+ * instanceof checks, custom-element registration, and worker serialization.
+ */
+function getSingletonRuntimeAliases() {
+  return {
+    yjs: ProjectRoot.join('node_modules', 'yjs').value,
+    rxjs: ProjectRoot.join('node_modules', 'rxjs').value,
+    zod: ProjectRoot.join('node_modules', 'zod').value,
+    jotai: ProjectRoot.join('node_modules', 'jotai').value,
+    'jotai-effect': ProjectRoot.join('node_modules', 'jotai-effect').value,
+    lit: ProjectRoot.join('node_modules', 'lit').value,
+    'lit-html': ProjectRoot.join('node_modules', 'lit-html').value,
+    'lit-element': ProjectRoot.join('node_modules', 'lit-element').value,
+    '@lit/context': ProjectRoot.join('node_modules', '@lit', 'context').value,
+    '@lit/reactive-element': ProjectRoot.join(
+      'node_modules',
+      '@lit',
+      'reactive-element'
+    ).value,
+    '@lottiefiles/dotlottie-wc': ProjectRoot.join(
+      'node_modules',
+      '@lottiefiles',
+      'dotlottie-wc'
+    ).value,
+    '@preact/signals-core': ProjectRoot.join(
+      'node_modules',
+      '@preact',
+      'signals-core'
+    ).value,
+    ['react$']: ProjectRoot.join('node_modules', 'react').value,
+    'react/jsx-runtime$': ProjectRoot.join(
+      'node_modules',
+      'react',
+      'jsx-runtime.js'
+    ).value,
+    'react/jsx-dev-runtime$': ProjectRoot.join(
+      'node_modules',
+      'react',
+      'jsx-dev-runtime.js'
+    ).value,
+    'react-dom$': ProjectRoot.join('node_modules', 'react-dom').value,
+    'react-dom/client$': ProjectRoot.join(
+      'node_modules',
+      'react-dom',
+      'client.js'
+    ).value,
+    ['scheduler$']: ProjectRoot.join('node_modules', 'scheduler').value,
+  };
+}
+
 function createSentryPlugin() {
   if (!hasSentryBuildEnvs()) {
     return null;
@@ -158,13 +211,7 @@ export function createHTMLTargetConfig(
       },
       extensions: ['.js', '.ts', '.tsx'],
       alias: {
-        yjs: ProjectRoot.join('node_modules', 'yjs').value,
-        lit: ProjectRoot.join('node_modules', 'lit').value,
-        '@preact/signals-core': ProjectRoot.join(
-          'node_modules',
-          '@preact',
-          'signals-core'
-        ).value,
+        ...getSingletonRuntimeAliases(),
         '@affine/core/modules/code-block-preview-renderer/platform-backend':
           codeBlockPreviewBackendAlias,
       },
@@ -445,7 +492,7 @@ export function createWorkerTargetConfig(
       symlinks: true,
       extensionAlias: { '.js': ['.js', '.ts'], '.mjs': ['.mjs', '.mts'] },
       extensions: ['.js', '.ts'],
-      alias: { yjs: ProjectRoot.join('node_modules', 'yjs').value },
+      alias: getSingletonRuntimeAliases(),
     },
 
     module: {
@@ -597,7 +644,7 @@ export function createNodeTargetConfig(
       symlinks: true,
       extensionAlias: { '.js': ['.js', '.ts'], '.mjs': ['.mjs', '.mts'] },
       extensions: ['.js', '.ts', '.tsx', '.node'],
-      alias: { yjs: ProjectRoot.join('node_modules', 'yjs').value },
+      alias: getSingletonRuntimeAliases(),
     },
     module: {
       parser: {

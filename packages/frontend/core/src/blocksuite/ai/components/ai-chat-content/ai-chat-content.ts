@@ -333,17 +333,18 @@ export class AIChatContent extends SignalWatcher(
           if (!params) {
             return;
           }
-          if (this.host === params.host) {
-            if (params.fromAnswer && params.context) {
-              this.updateContext(params.context);
-            } else {
-              extractSelectedContent(params.host)
-                .then(context => {
-                  if (!context) return;
-                  this.updateContext(context);
-                })
-                .catch(console.error);
-            }
+          if (this.host !== params.host) {
+            return;
+          }
+          if (params.fromAnswer && params.context) {
+            this.updateContext(params.context);
+          } else {
+            extractSelectedContent(params.host)
+              .then(context => {
+                if (!context) return;
+                this.updateContext(context);
+              })
+              .catch(console.error);
           }
           AIAppEvents.requestOpenWithChat.next(null);
         }

@@ -18,6 +18,7 @@ import { catchError, map, of } from 'rxjs';
 
 import { normalizeSearchText } from '../../../utils/normalize-search-text';
 import type { CollectionMeta, CollectionService } from '../../collection';
+import { type DocsService, isHiddenSystemDocProperties } from '../../doc';
 import type { DocDisplayMetaService } from '../../doc-display-meta';
 import type { DocsSearchService } from '../../docs-search';
 import { type RecentDocsService } from '../../quicksearch';
@@ -45,6 +46,7 @@ export class SearchMenuService extends Service {
     private readonly docDisplayMetaService: DocDisplayMetaService,
     private readonly recentDocsService: RecentDocsService,
     private readonly docsSearch: DocsSearchService,
+    private readonly docsService: DocsService,
     private readonly tagService: TagService,
     private readonly collectionService: CollectionService
   ) {
@@ -209,8 +211,10 @@ export class SearchMenuService extends Service {
     const title = this.docDisplayMetaService.title$(meta.id, {
       reference: true,
     }).value;
+    const properties = this.docsService.list.doc$(meta.id).value?.properties$
+      .value;
 
-    if (meta.trash) {
+    if (meta.trash || (properties && isHiddenSystemDocProperties(properties))) {
       return null;
     }
 

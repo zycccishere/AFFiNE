@@ -19,6 +19,8 @@ export const todayButton = style({
 export const body = style({
   width: '100%',
   height: '100%',
+  overflowX: 'hidden',
+  overflowY: 'auto',
   borderTop: `0.5px solid ${cssVarV2.layer.insideBorder.border}`,
   selectors: {
     '&[data-mobile]': {

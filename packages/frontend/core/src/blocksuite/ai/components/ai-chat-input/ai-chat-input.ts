@@ -443,14 +443,15 @@ export class AIChatInput extends SignalWatcher(
             return;
           }
           const { input, context, host } = params;
-          if (this.host === host) {
-            if (context) {
-              this.updateContext(context);
-            }
-            setTimeout(() => {
-              this.send(input).catch(console.error);
-            }, 0);
+          if (this.host !== host) {
+            return;
           }
+          if (context) {
+            this.updateContext(context);
+          }
+          setTimeout(() => {
+            this.send(input).catch(console.error);
+          }, 0);
           AIAppEvents.requestSendWithChat.next(null);
         }
       )
@@ -857,6 +858,8 @@ export class AIChatInput extends SignalWatcher(
       where: this.trackOptions?.where,
       control: this.trackOptions?.control,
       reasoning: this._isReasoningActive,
+      reasoningEffort: this.aiModelService.reasoningEffort.value,
+      updateDocumentSafety: this.aiModelService.updateDocumentSafety.value,
       toolsConfig: this.aiToolsConfigService.config.value,
       modelId: this.aiModelService.modelId.value,
       userInfo: {

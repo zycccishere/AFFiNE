@@ -244,6 +244,17 @@ export class DocsStore extends Store {
       .pipe(map(state => state.synced));
   }
 
+  /**
+   * Whether the workspace root catalog has been loaded from local storage.
+   * Unlike `watchDocListReady`, this remains true while remote synchronization
+   * is offline or while a local edit is waiting to upload.
+   */
+  watchDocListLoaded() {
+    return this.workspaceService.workspace.engine.doc
+      .docState$(this.workspaceService.workspace.id)
+      .pipe(map(state => state.loaded));
+  }
+
   setDocMeta(id: string, meta: Partial<DocMeta>) {
     this.workspaceService.workspace.docCollection.meta.setDocMeta(id, meta);
   }

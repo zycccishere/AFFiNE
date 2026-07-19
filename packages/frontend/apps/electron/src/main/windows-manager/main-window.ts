@@ -101,7 +101,16 @@ export class MainWindowManager {
         webgl: true,
       }),
     });
-    const helper = await ensureHelperProcess();
+    let helper: Awaited<ReturnType<typeof ensureHelperProcess>>;
+    try {
+      helper = await ensureHelperProcess();
+    } catch (error) {
+      // The hidden BrowserWindow was already allocated. Never leave an inert
+      // about:blank window behind when helper startup fails and the global
+      // renderer-startup barrier rejects.
+      if (!browserWindow.isDestroyed()) browserWindow.destroy();
+      throw error;
+    }
     helper.connectMain(browserWindow);
 
     if (isLinux()) {
@@ -258,6 +267,10 @@ export async function showMainWindow() {
   if (window.isMinimized()) {
     window.restore();
   }
+  // On macOS the red close button hides the BrowserWindow. `focus()` alone
+  // does not unhide it, so explicit user actions such as clicking the Dock
+  // icon must show the window before focusing it.
+  window.show();
   window.focus();
 }
 

@@ -4,6 +4,7 @@ import {
   type BlockMarkdownAdapterMatcher,
   type MarkdownAST,
 } from '@blocksuite/affine-shared/adapters';
+import { isAbsoluteLocalFileReference } from '@blocksuite/affine-shared/utils';
 import { getAssetName } from '@blocksuite/store';
 
 import { processImageNodeToBlock } from './utils';
@@ -12,13 +13,15 @@ const isImageNode = (node: MarkdownAST) => node.type === 'image';
 
 export const imageBlockMarkdownAdapterMatcher: BlockMarkdownAdapterMatcher = {
   flavour: ImageBlockSchema.model.flavour,
-  toMatch: o => isImageNode(o.node),
+  toMatch: o =>
+    isImageNode(o.node) &&
+    !('url' in o.node && isAbsoluteLocalFileReference(o.node.url)),
   fromMatch: o => o.node.flavour === ImageBlockSchema.model.flavour,
   toBlockSnapshot: {
     enter: async (o, context) => {
       const { configs, walkerContext, assets } = context;
       const imageURL = 'url' in o.node ? o.node.url : '';
-      if (!assets || !imageURL) {
+      if (!assets || !imageURL || isAbsoluteLocalFileReference(imageURL)) {
         return;
       }
       await processImageNodeToBlock(imageURL, walkerContext, assets, configs);
