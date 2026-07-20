@@ -397,6 +397,10 @@ describe('AIChatRuntime', () => {
         async *[Symbol.asyncIterator]() {
           yield* [];
           await new Promise<void>(resolve => {
+            if (requestSignal?.aborted) {
+              resolve();
+              return;
+            }
             requestSignal?.addEventListener('abort', () => resolve(), {
               once: true,
             });

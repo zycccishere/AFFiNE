@@ -14,9 +14,10 @@ import {
   classifyAuthError,
   isAuthTokenPair,
 } from '@affine/auth';
-import { app, net, safeStorage } from 'electron';
+import { app, safeStorage } from 'electron';
 
 import { logger } from '../logger';
+import { authFetch } from './transport';
 
 const FILEPATH = path.join(app.getPath('userData'), 'auth-sessions.json');
 const LOCAL_FILEPATH = path.join(
@@ -725,7 +726,7 @@ function storage(endpoint: string) {
 }
 
 async function refresh(endpoint: string, refreshToken: string) {
-  const response = await net.fetch(
+  const response = await authFetch(
     new URL('/api/auth/session/refresh', endpoint).toString(),
     {
       method: 'POST',
@@ -953,7 +954,7 @@ export async function revokeAuthSession(endpoint: string) {
   const normalized = normalizeEndpoint(endpoint);
   const broker = getAuthSessionBroker(normalized);
   const revoke = async (refreshToken: string) => {
-    const response = await net.fetch(
+    const response = await authFetch(
       new URL('/api/auth/session/revoke', normalized).toString(),
       {
         method: 'POST',

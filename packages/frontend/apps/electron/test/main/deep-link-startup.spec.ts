@@ -7,6 +7,9 @@ const runtime = vi.hoisted(() => ({
   getMainWindow: vi.fn(),
   loadUrlInActiveTab: vi.fn(),
   openUrlInHiddenWindow: vi.fn(),
+  loggerLog: vi.fn(),
+  loggerInfo: vi.fn(),
+  loggerError: vi.fn(),
 }));
 
 vi.mock('../../src/main/config', () => ({
@@ -15,7 +18,11 @@ vi.mock('../../src/main/config', () => ({
 }));
 
 vi.mock('../../src/main/logger', () => ({
-  logger: { log: vi.fn(), info: vi.fn(), error: vi.fn() },
+  logger: {
+    log: runtime.loggerLog,
+    info: runtime.loggerInfo,
+    error: runtime.loggerError,
+  },
 }));
 
 vi.mock('../../src/main/ui', () => ({
@@ -56,6 +63,9 @@ beforeEach(() => {
   runtime.getMainWindow.mockReset().mockResolvedValue(undefined);
   runtime.loadUrlInActiveTab.mockReset().mockResolvedValue(undefined);
   runtime.openUrlInHiddenWindow.mockReset().mockResolvedValue(undefined);
+  runtime.loggerLog.mockReset();
+  runtime.loggerInfo.mockReset();
+  runtime.loggerError.mockReset();
 });
 
 afterEach(() => {
@@ -107,4 +117,55 @@ test('an open-url event waits on the same startup barrier', async () => {
   await vi.waitFor(() => {
     expect(runtime.showMainWindow).toHaveBeenCalledTimes(1);
   });
+});
+
+test('a second-instance deep link waits for startup before restoring a window', async () => {
+  let releaseStartup!: () => void;
+  const startupReady = new Promise<void>(resolve => {
+    releaseStartup = resolve;
+  });
+  const show = vi.fn();
+  runtime.getMainWindow.mockResolvedValue({ show });
+  const { app, listeners } = fakeApp();
+  setupDeepLink(app, startupReady);
+  const event = { preventDefault: vi.fn() };
+
+  listeners.get('second-instance')?.(event, [
+    'electron',
+    'affine-canary://open/workspace/workspace-id?new-tab=1',
+  ]);
+  await Promise.resolve();
+  expect(runtime.getMainWindow).not.toHaveBeenCalled();
+  expect(runtime.showMainWindow).not.toHaveBeenCalled();
+
+  releaseStartup();
+  await vi.waitFor(() => {
+    expect(show).toHaveBeenCalledTimes(1);
+    expect(event.preventDefault).toHaveBeenCalledTimes(1);
+    expect(runtime.showMainWindow).toHaveBeenCalledTimes(1);
+  });
+});
+
+test('authentication deep-link failures never log the raw payload', async () => {
+  const { app, listeners } = fakeApp();
+  setupDeepLink(app, Promise.resolve());
+  const event = { preventDefault: vi.fn() };
+  const secret = 'secret-token-must-not-be-logged';
+  const url =
+    `affine-canary://authentication?method=oauth&server=${encodeURIComponent('https://app.affine.pro/path')}` +
+    `&payload=${encodeURIComponent(`{${secret}`)}`;
+
+  listeners.get('open-url')?.(event, url);
+  await vi.waitFor(() => {
+    expect(runtime.loggerError).toHaveBeenCalled();
+  });
+
+  const logged = JSON.stringify([
+    ...runtime.loggerLog.mock.calls,
+    ...runtime.loggerInfo.mock.calls,
+    ...runtime.loggerError.mock.calls,
+  ]);
+  expect(logged).not.toContain(secret);
+  expect(logged).not.toContain('payload');
+  expect(logged).toContain('https://app.affine.pro');
 });

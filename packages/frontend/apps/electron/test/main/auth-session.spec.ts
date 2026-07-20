@@ -27,6 +27,7 @@ const runtime = vi.hoisted(() => ({
   renameErrors: new Map<string, Error>(),
   files: new Map<string, string>(),
   fetch: vi.fn(),
+  fromPartition: vi.fn(),
   isEncryptionAvailable: vi.fn(() => true),
   sync: vi.fn(),
   rename: vi.fn(),
@@ -80,7 +81,12 @@ vi.mock('node:fs/promises', () => ({
 
 vi.mock('electron', () => ({
   app: { getPath: () => '/test-user-data' },
-  net: { fetch: runtime.fetch },
+  session: {
+    fromPartition: (...args: unknown[]) => {
+      runtime.fromPartition(...args);
+      return { fetch: runtime.fetch };
+    },
+  },
   safeStorage: {
     isEncryptionAvailable: runtime.isEncryptionAvailable,
     getSelectedStorageBackend: () => runtime.backend,
@@ -118,6 +124,7 @@ beforeEach(() => {
   runtime.deferredWrites.clear();
   runtime.renameErrors.clear();
   runtime.fetch.mockReset();
+  runtime.fromPartition.mockClear();
   runtime.isEncryptionAvailable.mockClear();
   runtime.isEncryptionAvailable.mockImplementation(
     () => runtime.encryptionAvailable
@@ -1094,6 +1101,9 @@ test('shares one refresh across concurrent main-process callers', async () => {
 
   expect(tokens.every(token => token === 'fresh')).toBe(true);
   expect(runtime.fetch).toHaveBeenCalledTimes(1);
+  expect(runtime.fromPartition).toHaveBeenCalledWith('affine-auth-transport', {
+    cache: false,
+  });
 });
 
 test('preserves credentials for unknown refresh errors', async () => {
@@ -1338,6 +1348,9 @@ test('clears locally before revoking without exposing refresh token over IPC', a
   expect(request.body).toBe(
     JSON.stringify({ refreshToken: pair.refreshToken })
   );
+  expect(runtime.fromPartition).toHaveBeenCalledWith('affine-auth-transport', {
+    cache: false,
+  });
 });
 
 function readLocalStore() {
