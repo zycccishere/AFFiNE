@@ -1,14 +1,45 @@
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { getBuildConfig } from '@affine-tools/utils/build-config';
 import { Package } from '@affine-tools/utils/workspace';
 import { sentryEsbuildPlugin } from '@sentry/esbuild-plugin';
-import type { BuildOptions, Plugin } from 'esbuild';
+import type { BuildOptions, Message, Plugin } from 'esbuild';
 
 export const electronDir = fileURLToPath(new URL('..', import.meta.url));
 
 export const rootDir = resolve(electronDir, '..', '..', '..', '..');
+
+const electronSourceDir = resolve(electronDir, 'src');
+
+export const assertNoEmptyImportMetaInElectronSource = (
+  warnings: Message[]
+) => {
+  const sourcePrefix = `${electronSourceDir}${sep}`;
+  const invalidWarnings = warnings.filter(warning => {
+    if (warning.id !== 'empty-import-meta' || !warning.location?.file) {
+      return false;
+    }
+
+    const candidates = [
+      resolve(warning.location.file),
+      resolve(electronDir, warning.location.file),
+      resolve(rootDir, warning.location.file),
+    ];
+    return candidates.some(
+      candidate =>
+        candidate === electronSourceDir || candidate.startsWith(sourcePrefix)
+    );
+  });
+
+  if (invalidWarnings.length) {
+    throw new Error(
+      `Electron CommonJS source must not use import.meta: ${invalidWarnings
+        .map(warning => warning.location?.file)
+        .join(', ')}`
+    );
+  }
+};
 
 export const NODE_MAJOR_VERSION = 22;
 

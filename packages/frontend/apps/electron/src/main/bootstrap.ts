@@ -1,12 +1,9 @@
-import { createRequire } from 'node:module';
 import path from 'node:path';
 
 import { app } from 'electron';
 
 import type * as ConfigModule from './config';
 import { loadLocalEnv, LOCAL_ENV_FILENAME, LocalEnvError } from './local-env';
-
-const require = createRequire(import.meta.url);
 
 // `index.ts` imports auth/config stores that capture userData paths during
 // module evaluation. Resolve the internal-build override before loading either

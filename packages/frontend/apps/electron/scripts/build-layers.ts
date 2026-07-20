@@ -3,7 +3,13 @@ import path from 'node:path';
 
 import * as esbuild from 'esbuild';
 
-import { config, electronDir, mode, rootDir } from './common';
+import {
+  assertNoEmptyImportMetaInElectronSource,
+  config,
+  electronDir,
+  mode,
+  rootDir,
+} from './common';
 
 async function assertNoRuntimeWorkspaceDependencies() {
   const packageJson = JSON.parse(
@@ -44,6 +50,7 @@ async function buildLayers() {
     define: define,
     metafile: !!metafile,
   });
+  assertNoEmptyImportMetaInElectronSource(result.warnings);
 
   if (metafile) {
     await fs.writeFile(
