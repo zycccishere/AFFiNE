@@ -151,11 +151,12 @@ async function handleAffineUrl(url: string, windowStartupReady: Promise<void>) {
       ? await openUrlInHiddenWindow(urlObj)
       : await loadUrlInActiveTab(url);
 
-    const main = await getMainWindow();
-    if (main && hiddenWindow) {
+    if (hiddenWindow) {
       // when hidden window closed, the main window will be hidden somehow
       hiddenWindow.on('close', () => {
-        main.show();
+        void showMainWindow().catch(e => {
+          logger.error('Failed to restore main window:', e);
+        });
       });
     }
   }

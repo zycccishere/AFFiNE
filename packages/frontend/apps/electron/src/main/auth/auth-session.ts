@@ -886,6 +886,10 @@ export async function registerPersistedManagedAuthEndpoints() {
   return endpoints.size;
 }
 
+export async function initializeAuthSessions() {
+  await registerPersistedManagedAuthEndpoints();
+}
+
 export function isManagedAuthEndpoint(url: string) {
   try {
     const parsed = new URL(url);
