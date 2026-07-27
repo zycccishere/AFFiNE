@@ -2,6 +2,7 @@ import { beforeEach, expect, test, vi } from 'vitest';
 
 const runtime = vi.hoisted(() => ({
   defaultRemove: vi.fn(),
+  getValidAccessTokenForSocket: vi.fn(),
   transportRemove: vi.fn(),
   revokeAuthSession: vi.fn(),
 }));
@@ -21,7 +22,7 @@ vi.mock('../../src/main/logger', () => ({
 vi.mock('../../src/main/auth/auth-session', () => ({
   clearAuthSession: vi.fn(),
   getInstallationId: vi.fn(),
-  getValidAccessToken: vi.fn(),
+  getValidAccessTokenForSocket: runtime.getValidAccessTokenForSocket,
   revokeAuthSession: runtime.revokeAuthSession,
   setAuthSession: vi.fn(),
 }));
@@ -43,6 +44,9 @@ const authCookieNames = [
 
 beforeEach(() => {
   runtime.defaultRemove.mockReset().mockResolvedValue(undefined);
+  runtime.getValidAccessTokenForSocket
+    .mockReset()
+    .mockResolvedValue({ token: null });
   runtime.transportRemove.mockReset().mockResolvedValue(undefined);
   runtime.revokeAuthSession.mockReset().mockResolvedValue(undefined);
 });
@@ -67,4 +71,24 @@ test('sign-out clears both cookie jars even when token revocation fails', async 
   await expect(authHandlers.signOut(undefined, endpoint)).rejects.toBe(error);
   expect(runtime.defaultRemove).toHaveBeenCalledTimes(authCookieNames.length);
   expect(runtime.transportRemove).toHaveBeenCalledTimes(authCookieNames.length);
+});
+
+test('returns a sanitized transient code when access-token refresh fails', async () => {
+  runtime.getValidAccessTokenForSocket.mockResolvedValueOnce({
+    error: 'AUTH_SESSION_TEMPORARILY_UNAVAILABLE',
+  });
+
+  await expect(
+    authHandlers.getValidAccessToken(undefined, 'https://app.affine.pro')
+  ).resolves.toEqual({ error: 'AUTH_SESSION_TEMPORARILY_UNAVAILABLE' });
+});
+
+test('preserves a safe terminal code for realtime reauthentication', async () => {
+  runtime.getValidAccessTokenForSocket.mockResolvedValueOnce({
+    error: 'REFRESH_TOKEN_INVALID',
+  });
+
+  await expect(
+    authHandlers.getValidAccessToken(undefined, 'https://app.affine.pro')
+  ).resolves.toEqual({ error: 'REFRESH_TOKEN_INVALID' });
 });

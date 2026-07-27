@@ -14,6 +14,7 @@ import {
 import { WorkspaceDBService } from '../db';
 import { DocsService } from '../doc';
 import { GuardService } from '../permissions';
+import { TagDeleteBlockedError } from '../tag/providers/tag-delete-middleware';
 import { TagService } from '../tag/service/tag';
 import { WorkspaceService } from '../workspace';
 import { TagJournalLifecycleCoordinator } from './coordinator';
@@ -23,6 +24,7 @@ import {
   TagJournalDocumentCatalogNotReadyError,
   TagJournalDocumentMetadataNotReadyError,
   TagJournalPermissionError,
+  TagJournalRegistrySyncError,
   TagJournalSectionArchivedError,
   TagJournalSectionOrphanedError,
   TagJournalSyncPendingError,
@@ -222,6 +224,11 @@ function createHarness({
           resolve();
         });
       });
+    }),
+    assertSynchronized: vi.fn(() => {
+      if (!registrySynchronized$.value) {
+        throw new Error('registry is not synchronized');
+      }
     }),
     get: vi.fn((id: string) => records.get(id)),
     createOrVerify: vi.fn((record: TagJournalSectionRecord) => {
@@ -2384,6 +2391,8 @@ describe('TagJournalTagLifecycle', () => {
       isSynchronized: initiallySynchronized,
       waitUntilReady: vi.fn(async () => {}),
       waitUntilSynchronized: vi.fn(async () => {}),
+      assertSynchronized: vi.fn(() => {}),
+      assertNoSynchronizationFailure: vi.fn(() => {}),
       bootstrapSynchronization: vi.fn(),
       queryByTag: vi.fn(() => Array.from(records.values())),
       get: vi.fn((sectionId: string) => records.get(sectionId)),
@@ -2468,6 +2477,78 @@ describe('TagJournalTagLifecycle', () => {
     await pending;
     expect(harness.registry.queryByTag).toHaveBeenCalled();
     expect(harness.records.get('section-0')?.state).toBe('archived');
+  });
+
+  test('keeps the owner tag and sections intact when auth sync is unavailable', async () => {
+    const harness = createLifecycleHarness(['active']);
+    harness.registry.waitUntilSynchronized.mockRejectedValueOnce(
+      new TagJournalRegistrySyncError('auth-session-unavailable')
+    );
+
+    await expect(
+      harness.lifecycle.beforeDeleteTag('tag-1')
+    ).rejects.toMatchObject({
+      name: 'TagDeleteBlockedError',
+      reason: 'auth-session-unavailable',
+    });
+    expect(harness.registry.queryByTag).not.toHaveBeenCalled();
+    expect(harness.registry.setState).not.toHaveBeenCalled();
+    expect(harness.records.get('section-0')?.state).toBe('active');
+    expect(harness.deletionLease.complete).toHaveBeenCalledWith(false);
+  });
+
+  test('rechecks synchronization after an asynchronous permission decision', async () => {
+    const harness = createLifecycleHarness(['active']);
+    harness.registry.assertSynchronized
+      .mockImplementationOnce(() => {})
+      .mockImplementationOnce(() => {
+        throw new TagJournalRegistrySyncError('offline');
+      });
+
+    await expect(
+      harness.lifecycle.beforeDeleteTag('tag-1')
+    ).rejects.toMatchObject({
+      name: 'TagDeleteBlockedError',
+      reason: 'offline',
+    });
+    expect(harness.assertCanSyncRegistry).toHaveBeenCalledOnce();
+    expect(harness.registry.assertSynchronized).toHaveBeenCalledTimes(2);
+    expect(harness.registry.setState).not.toHaveBeenCalled();
+    expect(harness.records.get('section-0')?.state).toBe('active');
+    expect(harness.deletionLease.complete).toHaveBeenCalledWith(false);
+  });
+
+  test('rechecks synchronization after bootstrapping an absent registry', async () => {
+    const harness = createLifecycleHarness(['active'], undefined, false);
+    harness.registry.assertSynchronized.mockImplementationOnce(() => {
+      throw new TagJournalRegistrySyncError('offline');
+    });
+
+    await expect(
+      harness.lifecycle.beforeDeleteTag('tag-1')
+    ).rejects.toMatchObject({ reason: 'offline' });
+    expect(harness.assertCanSyncRegistry).toHaveBeenCalledOnce();
+    expect(harness.registry.bootstrapSynchronization).toHaveBeenCalledOnce();
+    expect(harness.registry.queryByTag).not.toHaveBeenCalled();
+    expect(harness.registry.setState).not.toHaveBeenCalled();
+  });
+
+  test('final delete guard compensates when a new sync error surfaces', async () => {
+    const harness = createLifecycleHarness(['active']);
+    await harness.lifecycle.beforeDeleteTag('tag-1');
+    expect(harness.records.get('section-0')?.state).toBe('archived');
+    harness.registry.assertNoSynchronizationFailure.mockImplementationOnce(
+      () => {
+        throw new TagJournalRegistrySyncError('offline');
+      }
+    );
+
+    expect(() => harness.lifecycle.assertDeleteTag('tag-1')).toThrow(
+      TagDeleteBlockedError
+    );
+    await harness.lifecycle.afterDeleteTag('tag-1', false);
+    expect(harness.records.get('section-0')?.state).toBe('active');
+    expect(harness.deletionLease.complete).toHaveBeenCalledWith(false);
   });
 
   test('does not require mutation permission when the tag has no active section', async () => {

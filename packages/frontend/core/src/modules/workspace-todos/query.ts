@@ -196,7 +196,12 @@ export function groupWorkspaceTodosByTag(
   items: readonly WorkspaceTodoItem[],
   tags: readonly WorkspaceTodoTagMeta[]
 ): WorkspaceTodoGroup[] {
-  const tagById = new Map(tags.map(tag => [tag.id, tag]));
+  const tagById = new Map<string, WorkspaceTodoTagMeta>();
+  for (const tag of tags) {
+    // Corrupt/legacy metadata can contain duplicate ids. Keep the first entry
+    // so its position and displayed metadata follow one consistent rule.
+    if (!tagById.has(tag.id)) tagById.set(tag.id, tag);
+  }
   const itemsByGroup = new Map<string, WorkspaceTodoItem[]>();
   const groupMeta = new Map<string, WorkspaceTodoTagMeta>();
   const noTagId = 'fallback:uncategorized-documents';
@@ -233,26 +238,31 @@ export function groupWorkspaceTodosByTag(
     }
   }
 
-  return [...itemsByGroup.entries()]
-    .map(([id, groupItems]): WorkspaceTodoGroup => {
-      const tag = groupMeta.get(id);
-      const label =
-        id === noTagId
-          ? noTagLabel
-          : id.startsWith('missing:')
-            ? `Missing tag · ${id.slice('missing:'.length)}`
-            : tag?.name || 'Untitled tag';
-      return {
-        id,
-        label,
-        color: tag?.color,
-        items: groupItems.sort(compareItems),
-      };
-    })
-    .sort((a, b) => {
-      const aFallback = a.id === noTagId || a.id.startsWith('missing:');
-      const bFallback = b.id === noTagId || b.id.startsWith('missing:');
-      if (aFallback !== bFallback) return aFallback ? 1 : -1;
-      return a.label.localeCompare(b.label);
-    });
+  const knownGroupIds = [...tagById.values()].flatMap(tag => {
+    const groupId = `tag:${tag.id}`;
+    return itemsByGroup.has(groupId) ? [groupId] : [];
+  });
+  const fallbackGroupIds = [...itemsByGroup.keys()]
+    .filter(id => id.startsWith('missing:'))
+    .sort((a, b) => (a === b ? 0 : a < b ? -1 : 1));
+  if (itemsByGroup.has(noTagId)) {
+    fallbackGroupIds.push(noTagId);
+  }
+
+  return [...new Set([...knownGroupIds, ...fallbackGroupIds])].map(id => {
+    const groupItems = itemsByGroup.get(id) ?? [];
+    const tag = groupMeta.get(id);
+    const label =
+      id === noTagId
+        ? noTagLabel
+        : id.startsWith('missing:')
+          ? `Missing tag · ${id.slice('missing:'.length)}`
+          : tag?.name || 'Untitled tag';
+    return {
+      id,
+      label,
+      color: tag?.color,
+      items: groupItems.sort(compareItems),
+    };
+  });
 }

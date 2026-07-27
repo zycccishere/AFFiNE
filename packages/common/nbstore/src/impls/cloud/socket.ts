@@ -190,6 +190,49 @@ let authMethod:
   | ((endpoint: string, cb: (data: object) => void) => void)
   | undefined;
 
+const SAFE_SOCKET_AUTH_FAILURES = new Set([
+  'ACCESS_TOKEN_INVALID',
+  'AUTH_SESSION_EXPIRED',
+  'AUTH_SESSION_REVOKED',
+  'REFRESH_TOKEN_INVALID',
+  'REFRESH_TOKEN_REUSED',
+  'UNSUPPORTED_CLIENT_VERSION',
+  'AUTH_SESSION_TEMPORARILY_UNAVAILABLE',
+  'AUTH_TOKEN_RESPONSE_INVALID',
+  'AUTH_TOKEN_STORAGE_UNAVAILABLE',
+  'FORBIDDEN',
+  'NETWORK_ERROR',
+  'TOO_MANY_REQUESTS',
+]);
+
+export function prepareSocketAuthData(data: object) {
+  const candidate =
+    'error' in data && typeof data.error === 'string' ? data.error : undefined;
+  if (!candidate) return { handshake: data, failure: undefined };
+  const safeCode = SAFE_SOCKET_AUTH_FAILURES.has(candidate)
+    ? candidate
+    : 'AUTH_SESSION_TEMPORARILY_UNAVAILABLE';
+  return { handshake: {}, failure: new Error(safeCode) };
+}
+
+export class SocketAuthState {
+  private failure: Error | undefined;
+
+  update(data: object) {
+    const prepared = prepareSocketAuthData(data);
+    this.failure = prepared.failure;
+    return prepared.handshake;
+  }
+
+  getFailure() {
+    return this.failure;
+  }
+
+  clear() {
+    this.failure = undefined;
+  }
+}
+
 export function configureSocketAuthMethod(
   cb: (endpoint: string, cb: (data: object) => void) => void
 ) {
@@ -198,6 +241,7 @@ export function configureSocketAuthMethod(
 
 class SocketManager {
   private readonly socketIOManager: SocketIOManager;
+  private readonly authState = new SocketAuthState();
   socket: Socket;
   refCount = 0;
 
@@ -210,14 +254,24 @@ class SocketManager {
       reconnection: false,
     });
     this.socket = this.socketIOManager.socket('/', {
-      auth(cb) {
+      auth: cb => {
         if (authMethod) {
-          authMethod(endpoint, cb);
+          authMethod(endpoint, data => {
+            cb(this.authState.update(data));
+          });
         } else {
           cb({});
         }
       },
     });
+  }
+
+  getAuthFailure() {
+    return this.authState.getFailure();
+  }
+
+  clearAuthFailure() {
+    this.authState.clear();
   }
 
   connect() {
@@ -282,25 +336,34 @@ export class SocketConnection extends AutoReconnectConnection<{
     const { socket, disconnect } = this.manager.connect();
     try {
       throwIfAborted(signal);
-      await Promise.race([
-        new Promise<void>((resolve, reject) => {
-          if (socket.connected) {
-            resolve();
-            return;
-          }
-          socket.once('connect', () => {
-            resolve();
-          });
-          socket.once('connect_error', err => {
-            reject(err);
-          });
-        }),
-        new Promise<void>((_resolve, reject) => {
-          signal?.addEventListener('abort', () => {
-            reject(signal.reason);
-          });
-        }),
-      ]);
+      await new Promise<void>((resolve, reject) => {
+        if (socket.connected) {
+          this.manager.clearAuthFailure();
+          resolve();
+          return;
+        }
+        const cleanup = () => {
+          socket.off('connect', onConnect);
+          socket.off('connect_error', onConnectError);
+          signal?.removeEventListener('abort', onAbort);
+        };
+        const onConnect = () => {
+          cleanup();
+          this.manager.clearAuthFailure();
+          resolve();
+        };
+        const onConnectError = (error: Error) => {
+          cleanup();
+          reject(this.manager.getAuthFailure() ?? error);
+        };
+        const onAbort = () => {
+          cleanup();
+          reject(signal?.reason);
+        };
+        socket.once('connect', onConnect);
+        socket.once('connect_error', onConnectError);
+        signal?.addEventListener('abort', onAbort, { once: true });
+      });
     } catch (err) {
       disconnect();
       throw err;

@@ -104,6 +104,7 @@ import {
   clearAuthSession,
   executeAuthSessionRequest,
   getValidAccessToken,
+  getValidAccessTokenForSocket,
   isManagedAuthEndpoint,
   normalizeEndpoint,
   registerManagedAuthEndpoint,
@@ -1135,6 +1136,50 @@ test('clears credentials only for an allowlisted permanent refresh error', async
   await expect(getValidAccessToken(endpoint, 120_000)).resolves.toBeNull();
   await expect(getValidAccessToken(endpoint, 0)).resolves.toBeNull();
   expect(runtime.files.get(sessionFile)).not.toContain(endpoint);
+});
+
+test('preserves a terminal refresh code for native realtime auth', async () => {
+  const endpoint = 'https://native-terminal-error.example';
+  await setAuthSession(endpoint, tokenResponse('expired', 'e', 1));
+  runtime.fetch.mockResolvedValueOnce(
+    new Response(JSON.stringify({ code: 'REFRESH_TOKEN_INVALID' }), {
+      status: 401,
+    })
+  );
+
+  await expect(
+    getValidAccessTokenForSocket(endpoint, 120_000)
+  ).resolves.toEqual({ error: 'REFRESH_TOKEN_INVALID' });
+  expect(runtime.files.get(sessionFile)).not.toContain(endpoint);
+});
+
+test('preserves credentials for an unstructured 401 refresh response', async () => {
+  const endpoint = 'https://unstructured-unauthorized.example';
+  await setAuthSession(endpoint, tokenResponse('still-valid', 'e', 900));
+  runtime.fetch.mockImplementation(
+    async () => new Response('<html>unauthorized</html>', { status: 401 })
+  );
+
+  await expect(getValidAccessToken(endpoint, 1_000_000)).rejects.toMatchObject({
+    code: 'AUTH_SESSION_TEMPORARILY_UNAVAILABLE',
+    transient: true,
+  });
+  await expect(getValidAccessToken(endpoint, 0)).resolves.toBe('still-valid');
+  expect(runtime.files.get(sessionFile)).toContain(endpoint);
+});
+
+test('preserves credentials for an unstructured server failure', async () => {
+  const endpoint = 'https://unstructured-unavailable.example';
+  await setAuthSession(endpoint, tokenResponse('still-valid', 's', 900));
+  runtime.fetch.mockImplementation(
+    async () => new Response('unavailable', { status: 503 })
+  );
+
+  await expect(getValidAccessToken(endpoint, 1_000_000)).rejects.toMatchObject({
+    code: 'AUTH_SESSION_TEMPORARILY_UNAVAILABLE',
+    transient: true,
+  });
+  await expect(getValidAccessToken(endpoint, 0)).resolves.toBe('still-valid');
 });
 
 test('preserves a decrypted safe record that does not match the token-pair schema', async () => {

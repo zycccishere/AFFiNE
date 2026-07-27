@@ -4,6 +4,8 @@ export type Tag = {
   id: string;
   value: string;
   color: string;
+  /** Fractional ordering key used by collaborative navigation surfaces. */
+  index?: string;
 };
 export type DocsPropertiesMeta = {
   tags?: {

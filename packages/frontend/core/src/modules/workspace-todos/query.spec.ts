@@ -154,8 +154,8 @@ describe('groupWorkspaceTodosByTag', () => {
     const groups = groupWorkspaceTodosByTag([tagged, untagged], tags);
 
     expect(groups.map(group => group.label)).toEqual([
-      'Urgent',
       'Work',
+      'Urgent',
       'Uncategorized Documents',
     ]);
     expect(groups[0].items[0].ref).toBe(tagged.ref);
@@ -191,5 +191,42 @@ describe('groupWorkspaceTodosByTag', () => {
     ]);
     expect(groups[0].items).toEqual([missing]);
     expect(groups[0].id).not.toBe(groups[1].id);
+  });
+
+  test('follows the persisted Tag order instead of item or label order', () => {
+    const tagged = item('tagged', 'Tagged', false, 'Doc', {
+      // The document order deliberately differs from the Tag list order.
+      documentTagIds: ['urgent', 'work'],
+    });
+
+    expect(
+      groupWorkspaceTodosByTag([tagged], tags).map(group => group.label)
+    ).toEqual(['Work', 'Urgent']);
+
+    expect(
+      groupWorkspaceTodosByTag([tagged], [tags[1], tags[0], tags[2]]).map(
+        group => group.label
+      )
+    ).toEqual(['Urgent', 'Work']);
+  });
+
+  test('keeps fallbacks last and handles duplicate metadata consistently', () => {
+    const mixed = item('mixed', 'Mixed', false, 'Doc', {
+      documentTagIds: ['urgent', 'deleted-b', 'deleted-a', 'urgent'],
+    });
+    const untagged = item('untagged', 'Untagged', false, 'Doc');
+
+    const groups = groupWorkspaceTodosByTag(
+      [mixed, untagged],
+      [tags[1], { ...tags[1], name: 'Duplicate urgent' }, tags[0]]
+    );
+
+    expect(groups.map(group => group.label)).toEqual([
+      'Urgent',
+      'Missing tag · deleted-a',
+      'Missing tag · deleted-b',
+      'Uncategorized Documents',
+    ]);
+    expect(groups[0].items).toEqual([mixed]);
   });
 });

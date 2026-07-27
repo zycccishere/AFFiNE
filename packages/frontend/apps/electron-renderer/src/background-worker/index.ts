@@ -25,7 +25,11 @@ configureSocketAuthMethod((endpoint, cb) => {
   // oxlint-disable-next-line no-non-null-assertion
   apis!.auth
     .getValidAccessToken(endpoint)
-    .then(({ token }: { token?: string | null }) => {
+    .then(({ token, error }: { token?: string | null; error?: string }) => {
+      if (error) {
+        cb({ error });
+        return;
+      }
       cb(token ? { token, tokenType: 'jwt' } : {});
     })
     .catch(() => cb({ error: 'AUTH_SESSION_TEMPORARILY_UNAVAILABLE' }));

@@ -5,6 +5,26 @@ export class TagJournalRegistryNotReadyError extends Error {
   }
 }
 
+export type TagJournalRegistrySyncFailureReason =
+  | 'auth-session-unavailable'
+  | 'offline'
+  | 'permission-denied'
+  | 'unknown';
+
+export class TagJournalRegistrySyncError extends Error {
+  constructor(readonly reason: TagJournalRegistrySyncFailureReason) {
+    super('Tag Journal synchronization is unavailable');
+    this.name = 'TagJournalRegistrySyncError';
+  }
+}
+
+export class TagJournalRegistrySyncTimeoutError extends Error {
+  constructor() {
+    super('Tag Journal synchronization timed out');
+    this.name = 'TagJournalRegistrySyncTimeoutError';
+  }
+}
+
 export class TagJournalDocumentCatalogNotReadyError extends Error {
   constructor() {
     super('Document catalog is not ready');

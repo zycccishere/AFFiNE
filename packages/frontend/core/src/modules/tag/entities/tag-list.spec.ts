@@ -3,7 +3,10 @@ import { of } from 'rxjs';
 import { describe, expect, test, vi } from 'vitest';
 
 import type { DocsService } from '../../doc';
-import { TagDeleteMiddleware } from '../providers/tag-delete-middleware';
+import {
+  TagDeleteBlockedError,
+  TagDeleteMiddleware,
+} from '../providers/tag-delete-middleware';
 import type { TagStore } from '../stores/tag';
 import { TagList } from './tag-list';
 
@@ -12,7 +15,8 @@ const DocsDependency = createIdentifier<DocsService>('TagListTestDocs');
 
 function createHarness(
   beforeDeleteTag: (tagId: string) => Promise<void>,
-  afterDeleteTag = vi.fn<(tagId: string, deleted: boolean) => void>()
+  afterDeleteTag = vi.fn<(tagId: string, deleted: boolean) => void>(),
+  assertDeleteTag = vi.fn<(tagId: string) => void>()
 ) {
   const deleteTag = vi.fn();
   const store = {
@@ -23,10 +27,15 @@ function createHarness(
   framework
     .impl(StoreDependency, store as unknown as TagStore)
     .impl(DocsDependency, {} as DocsService)
-    .impl(TagDeleteMiddleware, { beforeDeleteTag, afterDeleteTag })
+    .impl(TagDeleteMiddleware, {
+      beforeDeleteTag,
+      assertDeleteTag,
+      afterDeleteTag,
+    })
     .entity(TagList, [StoreDependency, DocsDependency, [TagDeleteMiddleware]]);
   return {
     deleteTag,
+    assertDeleteTag,
     afterDeleteTag,
     list: framework.provider().get(TagList),
   };
@@ -35,13 +44,19 @@ function createHarness(
 describe('TagList journal lifecycle', () => {
   test('runs lifecycle hooks before deleting the owner tag', async () => {
     const order: string[] = [];
-    const harness = createHarness(async () => {
-      order.push('archive');
-    });
+    const harness = createHarness(
+      async () => {
+        order.push('archive');
+      },
+      undefined,
+      vi.fn((_tagId: string) => {
+        order.push('assert');
+      })
+    );
     harness.deleteTag.mockImplementation(() => order.push('delete'));
 
     await expect(harness.list.deleteTag('tag-1')).resolves.toBe(true);
-    expect(order).toEqual(['archive', 'delete']);
+    expect(order).toEqual(['archive', 'assert', 'delete']);
     expect(harness.deleteTag).toHaveBeenCalledTimes(1);
     expect(harness.afterDeleteTag).toHaveBeenCalledWith('tag-1', true);
   });
@@ -81,6 +96,22 @@ describe('TagList journal lifecycle', () => {
     consoleError.mockRestore();
   });
 
+  test('preserves an actionable synchronization failure for the UI', async () => {
+    const harness = createHarness(async () => {
+      throw new TagDeleteBlockedError('sync-unavailable');
+    });
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    await expect(harness.list.deleteTagWithResult('tag-1')).resolves.toEqual({
+      deleted: false,
+      reason: 'sync-unavailable',
+    });
+    expect(harness.deleteTag).not.toHaveBeenCalled();
+    consoleError.mockRestore();
+  });
+
   test('rolls back completed lifecycle hooks when the store deletion fails', async () => {
     const error = new Error('store failure');
     const harness = createHarness(async () => {});
@@ -98,6 +129,29 @@ describe('TagList journal lifecycle', () => {
       'Failed to archive tag journal sections before deletion',
       { tagId: 'tag-1', error }
     );
+    consoleError.mockRestore();
+  });
+
+  test('runs the final guard synchronously before deletion and rolls back on failure', async () => {
+    const error = new TagDeleteBlockedError('offline');
+    const harness = createHarness(
+      async () => {},
+      undefined,
+      vi.fn(() => {
+        throw error;
+      })
+    );
+    const consoleError = vi
+      .spyOn(console, 'error')
+      .mockImplementation(() => {});
+
+    await expect(harness.list.deleteTagWithResult('tag-1')).resolves.toEqual({
+      deleted: false,
+      reason: 'offline',
+    });
+    expect(harness.assertDeleteTag).toHaveBeenCalledWith('tag-1');
+    expect(harness.deleteTag).not.toHaveBeenCalled();
+    expect(harness.afterDeleteTag).toHaveBeenCalledWith('tag-1', false);
     consoleError.mockRestore();
   });
 });

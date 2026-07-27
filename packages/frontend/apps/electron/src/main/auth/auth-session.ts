@@ -741,12 +741,18 @@ async function refresh(endpoint: string, refreshToken: string) {
   );
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
-    throw classifyAuthError({
-      code:
-        typeof body === 'object' && body && 'code' in body
-          ? String(body.code)
-          : 'AUTH_SESSION_TEMPORARILY_UNAVAILABLE',
-    });
+    const responseCode =
+      typeof body === 'object' &&
+      body &&
+      'code' in body &&
+      typeof body.code === 'string'
+        ? body.code
+        : response.status === 403
+          ? 'FORBIDDEN'
+          : response.status === 429
+            ? 'TOO_MANY_REQUESTS'
+            : 'AUTH_SESSION_TEMPORARILY_UNAVAILABLE';
+    throw classifyAuthError({ code: responseCode });
   }
   return body as AuthTokenResponse;
 }
@@ -1002,6 +1008,24 @@ export async function getValidAccessToken(
       return null;
     }
     throw classified;
+  }
+}
+
+/** Preserves safe auth failure codes for native realtime synchronization. */
+export async function getValidAccessTokenForSocket(
+  endpoint: string,
+  minValidity = 60_000
+): Promise<{ token: string | null } | { error: string }> {
+  try {
+    return {
+      token:
+        await getAuthSessionBroker(endpoint).getValidAccessToken(minValidity),
+    };
+  } catch (error) {
+    const classified = classifyAuthError(error);
+    return classified.code === 'AUTH_SESSION_EMPTY'
+      ? { token: null }
+      : { error: classified.code };
   }
 }
 

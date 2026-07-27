@@ -2,7 +2,11 @@ import { Entity, LiveData } from '@toeverything/infra';
 
 import type { DocsService } from '../../doc';
 import { Tag } from '../entities/tag';
-import type { TagDeleteMiddleware } from '../providers/tag-delete-middleware';
+import {
+  TagDeleteBlockedError,
+  type TagDeleteFailureReason,
+  type TagDeleteMiddleware,
+} from '../providers/tag-delete-middleware';
 import type { TagStore } from '../stores/tag';
 
 export class TagList extends Entity {
@@ -15,7 +19,13 @@ export class TagList extends Entity {
   }
 
   private readonly pool = new Map<string, Tag>();
-  private readonly deleteFlights = new Map<string, Promise<boolean>>();
+  private readonly deleteFlights = new Map<
+    string,
+    {
+      result: Promise<TagDeleteResult>;
+      boolean?: Promise<boolean>;
+    }
+  >();
 
   readonly tags$ = LiveData.from(this.store.watchTagIds(), []).map(ids => {
     return ids.map(id => {
@@ -35,18 +45,35 @@ export class TagList extends Entity {
     return newTag;
   }
 
+  reorderTag(tagId: string, targetTagId: string, at: 'before' | 'after') {
+    return this.store.reorderTag(tagId, targetTagId, at);
+  }
+
   deleteTag(tagId: string): Promise<boolean> {
+    const flight = this.getOrCreateDeleteFlight(tagId);
+    flight.boolean ??= flight.result.then(result => result.deleted);
+    return flight.boolean;
+  }
+
+  deleteTagWithResult(tagId: string): Promise<TagDeleteResult> {
+    return this.getOrCreateDeleteFlight(tagId).result;
+  }
+
+  private getOrCreateDeleteFlight(tagId: string) {
     const running = this.deleteFlights.get(tagId);
     if (running) return running;
 
-    let promise: Promise<boolean>;
-    promise = this.deleteTagInternal(tagId).finally(() => {
-      if (this.deleteFlights.get(tagId) === promise) {
+    const flight: {
+      result: Promise<TagDeleteResult>;
+      boolean?: Promise<boolean>;
+    } = { result: Promise.resolve({ deleted: false, reason: 'unknown' }) };
+    flight.result = this.deleteTagInternal(tagId).finally(() => {
+      if (this.deleteFlights.get(tagId) === flight) {
         this.deleteFlights.delete(tagId);
       }
     });
-    this.deleteFlights.set(tagId, promise);
-    return promise;
+    this.deleteFlights.set(tagId, flight);
+    return flight;
   }
 
   private async deleteTagInternal(tagId: string) {
@@ -55,6 +82,9 @@ export class TagList extends Entity {
       for (const middleware of this.deleteMiddlewares) {
         await middleware.beforeDeleteTag(tagId);
         started.push(middleware);
+      }
+      for (const middleware of started) {
+        middleware.assertDeleteTag?.(tagId);
       }
       this.store.deleteTag(tagId);
     } catch (error) {
@@ -72,7 +102,11 @@ export class TagList extends Entity {
         tagId,
         error,
       });
-      return false;
+      return {
+        deleted: false,
+        reason:
+          error instanceof TagDeleteBlockedError ? error.reason : 'unknown',
+      } satisfies TagDeleteResult;
     }
 
     for (const middleware of started) {
@@ -85,7 +119,7 @@ export class TagList extends Entity {
         });
       }
     }
-    return true;
+    return { deleted: true } satisfies TagDeleteResult;
   }
 
   tagsByPageId$(pageId: string) {
@@ -132,3 +166,7 @@ export class TagList extends Entity {
     });
   }
 }
+
+export type TagDeleteResult =
+  | { deleted: true }
+  | { deleted: false; reason: TagDeleteFailureReason };

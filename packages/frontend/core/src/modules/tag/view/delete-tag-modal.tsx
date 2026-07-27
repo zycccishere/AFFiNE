@@ -33,7 +33,7 @@ export const useDeleteTagConfirmModal = () => {
 
         const result = await deleteTagsOnce(
           tagIdsToDelete,
-          tagService.tagList.deleteTag.bind(tagService.tagList)
+          tagService.tagList.deleteTagWithResult.bind(tagService.tagList)
         );
         if (result.status === 'success') {
           toast(
@@ -48,10 +48,19 @@ export const useDeleteTagConfirmModal = () => {
             `${result.deletedTagIds.length} tag${result.deletedTagIds.length === 1 ? '' : 's'} deleted; ${result.failedTagIds.length} could not be deleted.`
           );
         } else {
+          const reason = result.failureReasons[result.failedTagIds[0]];
           toast(
-            result.requestedTagIds.length === 1
-              ? 'Tag could not be deleted. Please try again.'
-              : 'No tags were deleted. Please try again.'
+            reason === 'auth-session-unavailable'
+              ? 'Verify your workspace login before deleting tags.'
+              : reason === 'offline'
+                ? 'Reconnect and wait for workspace sync before deleting tags.'
+                : reason === 'sync-unavailable'
+                  ? 'Tags cannot be safely deleted until workspace sync recovers.'
+                  : reason === 'permission-denied'
+                    ? 'You do not have permission to delete these tags.'
+                    : result.requestedTagIds.length === 1
+                      ? 'Tag could not be deleted. Please try again.'
+                      : 'No tags were deleted. Please try again.'
           );
         }
         resolve(result.status === 'success');

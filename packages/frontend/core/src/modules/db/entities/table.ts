@@ -61,6 +61,17 @@ export class WorkspaceDBTable<
     false
   );
 
+  /** Sanitized by consumers before presentation; never display this raw. */
+  syncErrorMessage$ = LiveData.from(
+    this.workspaceService.workspace.engine.doc
+      .docState$(this.props.storageDocId)
+      .pipe(
+        map(docState => docState.syncErrorMessage),
+        distinctUntilChanged()
+      ),
+    null
+  );
+
   isSyncing$ = LiveData.from(
     this.workspaceService.workspace.engine.doc
       .docState$(this.props.storageDocId)

@@ -20,6 +20,8 @@ import {
   TagJournalIdentityConflictError,
   TagJournalRegistryCorruptError,
   TagJournalRegistryNotReadyError,
+  TagJournalRegistrySyncError,
+  TagJournalRegistrySyncTimeoutError,
 } from './errors';
 import { getTagJournalSectionIdentity } from './identity';
 import type { TagJournalSectionRecord } from './types';
@@ -53,6 +55,37 @@ const ERROR_SECTION_RECORD: TagJournalSectionRecordState = {
 
 const STORAGE_BOOTSTRAP_SECTION_ID =
   '__affine_tag_journal_registry_bootstrap_v1__';
+
+function sanitizedSyncFailureReason(message: string) {
+  const normalized = message.toLowerCase();
+  if (
+    normalized.includes('auth_session_temporarily_unavailable') ||
+    normalized.includes('auth session service is temporarily unavailable') ||
+    normalized.includes('access_token_invalid') ||
+    normalized.includes('auth_session_expired') ||
+    normalized.includes('auth_session_revoked') ||
+    normalized.includes('refresh_token_invalid') ||
+    normalized.includes('refresh_token_reused')
+  ) {
+    return 'auth-session-unavailable' as const;
+  }
+  if (
+    normalized.includes('network_error') ||
+    normalized.includes('network error') ||
+    normalized.includes('failed to fetch') ||
+    normalized.includes('fetch failed')
+  ) {
+    return 'offline' as const;
+  }
+  if (
+    normalized.includes('forbidden') ||
+    normalized.includes('permission') ||
+    normalized.includes('not allowed')
+  ) {
+    return 'permission-denied' as const;
+  }
+  return 'unknown' as const;
+}
 
 function byNewestDate(a: TagJournalSectionRecord, b: TagJournalSectionRecord) {
   return (
@@ -213,6 +246,25 @@ export class TagJournalSectionRegistry extends Store {
     return this.dbService.db.tagJournalSections.isSynchronized$;
   }
 
+  get syncErrorMessage$() {
+    return this.dbService.db.tagJournalSections.syncErrorMessage$;
+  }
+
+  assertSynchronized() {
+    this.assertNoSynchronizationFailure();
+    if (this.isSynchronized) return;
+    throw new TagJournalRegistrySyncError('unknown');
+  }
+
+  assertNoSynchronizationFailure() {
+    const errorMessage = this.syncErrorMessage$.value;
+    if (errorMessage) {
+      throw new TagJournalRegistrySyncError(
+        sanitizedSyncFailureReason(errorMessage)
+      );
+    }
+  }
+
   async waitUntilReady(timeoutMs = 15_000) {
     if (this.isReady) return;
     try {
@@ -229,15 +281,30 @@ export class TagJournalSectionRegistry extends Store {
 
   async waitUntilSynchronized(timeoutMs = 15_000) {
     if (this.isSynchronized) return;
+    const currentError = this.syncErrorMessage$.value;
+    if (currentError) {
+      throw new TagJournalRegistrySyncError(
+        sanitizedSyncFailureReason(currentError)
+      );
+    }
     try {
       await firstValueFrom(
-        this.isSynchronized$.pipe(
-          filter(ready => ready),
+        combineLatest([this.isSynchronized$, this.syncErrorMessage$]).pipe(
+          filter(([ready, errorMessage]) => ready || !!errorMessage),
+          map(([ready, errorMessage]) => {
+            if (!ready && errorMessage) {
+              throw new TagJournalRegistrySyncError(
+                sanitizedSyncFailureReason(errorMessage)
+              );
+            }
+            return ready;
+          }),
           timeout({ first: timeoutMs })
         )
       );
-    } catch {
-      throw new TagJournalRegistryNotReadyError();
+    } catch (error) {
+      if (error instanceof TagJournalRegistrySyncError) throw error;
+      throw new TagJournalRegistrySyncTimeoutError();
     }
   }
 

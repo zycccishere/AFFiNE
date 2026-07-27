@@ -1,7 +1,8 @@
-import { IconButton } from '@affine/component';
+import { type DropTargetDropEvent, IconButton } from '@affine/component';
 import { RenameModal } from '@affine/component/rename-modal';
 import { NavigationPanelService } from '@affine/core/modules/navigation-panel';
 import { TagService } from '@affine/core/modules/tag';
+import type { AffineDNDData } from '@affine/core/types/dnd';
 import { useI18n } from '@affine/i18n';
 import { track } from '@affine/track';
 import { AddTagIcon } from '@blocksuite/icons/rc';
@@ -11,6 +12,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { CollapsibleSection } from '../../layouts/collapsible-section';
 import { NavigationPanelTagNode } from '../../nodes/tag';
 import { NavigationPanelTreeRoot } from '../../tree';
+import {
+  isTagReorderDrop,
+  tagChildrenCanDrop,
+  tagChildrenDropEffect,
+} from './dnd';
 import { RootEmpty } from './empty';
 import * as styles from './styles.css';
 
@@ -42,6 +48,23 @@ export const NavigationPanelTags = () => {
   const handleOpenCreateModal = useCallback(() => {
     setCreating(true);
   }, []);
+
+  const handleTagDrop = useCallback(
+    (targetTagId: string, data: DropTargetDropEvent<AffineDNDData>) => {
+      if (!isTagReorderDrop(data)) return;
+      const sourceTagId = data.source.data.entity?.id;
+      if (!sourceTagId) return;
+      const reordered = tagService.tagList.reorderTag(
+        sourceTagId,
+        targetTagId,
+        data.treeInstruction?.type === 'reorder-above' ? 'before' : 'after'
+      );
+      if (reordered) {
+        track.$.navigationPanel.organize.orderOrganizeItem({ type: 'tag' });
+      }
+    },
+    [tagService.tagList]
+  );
 
   return (
     <CollapsibleSection
@@ -77,7 +100,10 @@ export const NavigationPanelTags = () => {
           <NavigationPanelTagNode
             key={tag.id}
             tagId={tag.id}
-            reorderable={false}
+            reorderable
+            onDrop={data => handleTagDrop(tag.id, data)}
+            canDrop={tagChildrenCanDrop}
+            dropEffect={tagChildrenDropEffect}
             location={{
               at: 'navigation-panel:tags:list',
             }}

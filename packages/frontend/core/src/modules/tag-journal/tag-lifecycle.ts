@@ -1,9 +1,16 @@
 import { Service } from '@toeverything/infra';
 
+import { TagDeleteBlockedError } from '../tag/providers/tag-delete-middleware';
 import type {
   TagJournalDeletionLease,
   TagJournalLifecycleCoordinator,
 } from './coordinator';
+import {
+  TagJournalPermissionError,
+  TagJournalRegistryNotReadyError,
+  TagJournalRegistrySyncError,
+  TagJournalRegistrySyncTimeoutError,
+} from './errors';
 import type { TagJournalPermissionService } from './permission';
 import type { TagJournalSectionRegistry } from './registry';
 
@@ -16,6 +23,16 @@ type TagDeletionAttempt = {
   lease: TagJournalDeletionLease;
   transitions: ArchivedTransition[];
 };
+
+function syncFailureReason(error: TagJournalRegistrySyncError) {
+  return error.reason === 'auth-session-unavailable'
+    ? ('auth-session-unavailable' as const)
+    : error.reason === 'offline'
+      ? ('offline' as const)
+      : error.reason === 'permission-denied'
+        ? ('permission-denied' as const)
+        : ('sync-unavailable' as const);
+}
 
 /** Keeps tag-owned section state consistent before the owner tag is removed. */
 export class TagJournalTagLifecycle extends Service {
@@ -47,6 +64,7 @@ export class TagJournalTagLifecycle extends Service {
       // owner relationship; an ordinary first write only needs local loading.
       await this.registry.waitUntilSynchronized();
       lease.assertOwner();
+      this.registry.assertSynchronized();
       const active = this.registry
         .queryByTag(tagId)
         .filter(record => record.state === 'active');
@@ -54,6 +72,7 @@ export class TagJournalTagLifecycle extends Service {
         if (!registrySyncAuthorized) {
           await this.permission.assertCanSyncRegistry();
           lease.assertOwner();
+          this.registry.assertSynchronized();
         }
 
         // Permissions yield. Re-read and record only the exact transitions
@@ -92,6 +111,25 @@ export class TagJournalTagLifecycle extends Service {
           `Failed to prepare or compensate tag deletion: ${tagId}`
         );
       }
+      if (
+        error instanceof TagJournalRegistryNotReadyError ||
+        error instanceof TagJournalRegistrySyncTimeoutError
+      ) {
+        throw new TagDeleteBlockedError('sync-unavailable', { cause: error });
+      }
+      if (error instanceof TagJournalRegistrySyncError) {
+        throw new TagDeleteBlockedError(syncFailureReason(error), {
+          cause: error,
+        });
+      }
+      if (error instanceof TagJournalPermissionError) {
+        throw new TagDeleteBlockedError(
+          error.action.endsWith(':timeout')
+            ? 'sync-unavailable'
+            : 'permission-denied',
+          { cause: error }
+        );
+      }
       throw error;
     }
   }
@@ -111,6 +149,28 @@ export class TagJournalTagLifecycle extends Service {
     this.rollback(attempt);
     attempt.lease.complete(false);
     this.attempts.delete(tagId);
+  }
+
+  assertDeleteTag(tagId: string) {
+    const attempt = this.attempts.get(tagId);
+    if (!attempt) {
+      throw new TagDeleteBlockedError('sync-unavailable');
+    }
+    attempt.lease.assertOwner();
+    // Archiving makes this document temporarily "updating", so requiring
+    // full synchronization here would reject the deletion's own write. Still
+    // reject any newly surfaced safe synchronization failure immediately
+    // before removing the owner tag.
+    try {
+      this.registry.assertNoSynchronizationFailure();
+    } catch (error) {
+      if (error instanceof TagJournalRegistrySyncError) {
+        throw new TagDeleteBlockedError(syncFailureReason(error), {
+          cause: error,
+        });
+      }
+      throw error;
+    }
   }
 
   private rollback(attempt: TagDeletionAttempt) {

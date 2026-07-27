@@ -8,7 +8,7 @@ import type { NamespaceHandlers } from '../type';
 import {
   clearAuthSession,
   getInstallationId,
-  getValidAccessToken,
+  getValidAccessTokenForSocket,
   revokeAuthSession,
   setAuthSession,
 } from './auth-session';
@@ -213,6 +213,6 @@ export const authHandlers = {
   },
 
   getValidAccessToken: async (_e, endpoint: string) => {
-    return { token: await getValidAccessToken(endpoint, 120_000) };
+    return await getValidAccessTokenForSocket(endpoint, 120_000);
   },
 } satisfies NamespaceHandlers;

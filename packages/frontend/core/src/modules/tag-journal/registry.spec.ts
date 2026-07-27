@@ -7,7 +7,10 @@ import { Doc as YDoc } from 'yjs';
 import { WorkspaceDBService } from '../db';
 import { AFFiNE_WORKSPACE_DB_SCHEMA } from '../db/schema';
 import { WorkspaceService } from '../workspace';
-import { TagJournalRegistryCorruptError } from './errors';
+import {
+  TagJournalRegistryCorruptError,
+  TagJournalRegistrySyncTimeoutError,
+} from './errors';
 import { getTagJournalSectionIdentity } from './identity';
 import { TagJournalSectionRegistry } from './registry';
 import type { TagJournalSectionRecord } from './types';
@@ -40,10 +43,12 @@ function createRegistry(
   const ready$ = new BehaviorSubject(initiallyReady);
   const loaded$ = new BehaviorSubject(initiallyReady);
   const synchronized$ = new BehaviorSubject(initiallyReady);
+  const syncErrorMessage$ = new BehaviorSubject<string | null>(null);
   const table = {
     isReady$: ready$,
     isLoaded$: loaded$,
     isSynchronized$: synchronized$,
+    syncErrorMessage$,
     get: (id: string) => records.get(id) ?? null,
     get$: (id: string) => of(records.get(id) ?? null),
     find: (query: Record<string, unknown> = {}) =>
@@ -84,6 +89,7 @@ function createRegistry(
     records,
     registry: framework.provider().get(TagJournalSectionRegistry),
     synchronized$,
+    syncErrorMessage$,
   };
 }
 
@@ -107,10 +113,12 @@ function createYjsRegistry() {
   );
   const loaded$ = new BehaviorSubject(true);
   const synchronized$ = new BehaviorSubject(true);
+  const syncErrorMessage$ = new BehaviorSubject<string | null>(null);
   const table = Object.assign(client.tagJournalSections, {
     isReady$: loaded$,
     isLoaded$: loaded$,
     isSynchronized$: synchronized$,
+    syncErrorMessage$,
   });
   const dbService = { db: { tagJournalSections: table } };
   const workspaceService = { workspace: { id: 'workspace-1' } };
@@ -180,6 +188,50 @@ describe('TagJournalSectionRegistry validation', () => {
     const synchronized = pending.registry.waitUntilSynchronized(100);
     pending.synchronized$.next(true);
     await expect(synchronized).resolves.toBeUndefined();
+  });
+
+  test('reports a sanitized auth sync failure without waiting for timeout', async () => {
+    const harness = createRegistry([], true);
+    harness.synchronized$.next(false);
+    harness.syncErrorMessage$.next('AUTH_SESSION_TEMPORARILY_UNAVAILABLE');
+
+    await expect(
+      harness.registry.waitUntilSynchronized(10_000)
+    ).rejects.toMatchObject({
+      name: 'TagJournalRegistrySyncError',
+      reason: 'auth-session-unavailable',
+    });
+  });
+
+  test.each([
+    [
+      'Auth session service is temporarily unavailable.',
+      'auth-session-unavailable',
+    ],
+    ['REFRESH_TOKEN_INVALID', 'auth-session-unavailable'],
+    ['Network error: socket disconnected', 'offline'],
+    [
+      'You do not have permission to access this workspace',
+      'permission-denied',
+    ],
+    ['You are not allowed to access this workspace', 'permission-denied'],
+  ])('sanitizes real sync message %s', async (message, reason) => {
+    const harness = createRegistry([], true);
+    harness.synchronized$.next(false);
+    harness.syncErrorMessage$.next(message);
+
+    await expect(
+      harness.registry.waitUntilSynchronized(10_000)
+    ).rejects.toMatchObject({ reason });
+  });
+
+  test('distinguishes synchronization timeout from local hydration', async () => {
+    const harness = createRegistry([], true);
+    harness.synchronized$.next(false);
+
+    await expect(
+      harness.registry.waitUntilSynchronized(5)
+    ).rejects.toBeInstanceOf(TagJournalRegistrySyncTimeoutError);
   });
 
   test('accepts a complete deterministic workspace-scoped record', () => {

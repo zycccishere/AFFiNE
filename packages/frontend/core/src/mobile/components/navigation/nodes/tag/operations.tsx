@@ -75,8 +75,19 @@ export const useNavigationPanelTagNodeOperations = (
   }, [createPage, openNodeCollapsed, tagRecord]);
 
   const handleMoveToTrash = useAsyncCallback(async () => {
-    if (!(await tagService.tagList.deleteTag(tagId))) {
-      toast('Tag could not be deleted. Please try again.');
+    const result = await tagService.tagList.deleteTagWithResult(tagId);
+    if (!result.deleted) {
+      toast(
+        result.reason === 'auth-session-unavailable'
+          ? 'Verify your workspace login before deleting this tag.'
+          : result.reason === 'offline'
+            ? 'Reconnect and wait for workspace sync before deleting this tag.'
+            : result.reason === 'sync-unavailable'
+              ? 'Tag cannot be safely deleted until workspace sync recovers.'
+              : result.reason === 'permission-denied'
+                ? 'You do not have permission to delete this tag.'
+                : 'Tag could not be deleted. Please try again.'
+      );
       return;
     }
     track.$.navigationPanel.organize.deleteOrganizeItem({ type: 'tag' });
