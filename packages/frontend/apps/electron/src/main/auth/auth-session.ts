@@ -8,6 +8,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 
 import {
+  AuthSessionError,
   AuthTokenBroker,
   type AuthTokenPair,
   type AuthTokenResponse,
@@ -726,19 +727,28 @@ function storage(endpoint: string) {
 }
 
 async function refresh(endpoint: string, refreshToken: string) {
-  const response = await authFetch(
-    new URL('/api/auth/session/refresh', endpoint).toString(),
-    {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-affine-client-kind': 'native',
-        'x-affine-version': BUILD_CONFIG.appVersion,
-      },
-      body: JSON.stringify({ refreshToken }),
-      signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT),
-    }
-  );
+  let response: Response;
+  try {
+    response = await authFetch(
+      new URL('/api/auth/session/refresh', endpoint).toString(),
+      {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-affine-client-kind': 'native',
+          'x-affine-version': BUILD_CONFIG.appVersion,
+        },
+        body: JSON.stringify({ refreshToken }),
+        signal: AbortSignal.timeout(AUTH_REQUEST_TIMEOUT),
+      }
+    );
+  } catch (error) {
+    logger.error('Auth session refresh request failed.', {
+      endpoint: normalizeEndpoint(endpoint),
+      errorType: error instanceof Error ? error.name : typeof error,
+    });
+    throw new AuthSessionError('NETWORK_ERROR', true);
+  }
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
     const responseCode =
@@ -752,7 +762,15 @@ async function refresh(endpoint: string, refreshToken: string) {
           : response.status === 429
             ? 'TOO_MANY_REQUESTS'
             : 'AUTH_SESSION_TEMPORARILY_UNAVAILABLE';
-    throw classifyAuthError({ code: responseCode });
+    const classified = classifyAuthError({ code: responseCode });
+    logger.error('Auth session refresh was rejected.', {
+      endpoint: normalizeEndpoint(endpoint),
+      status: response.status,
+      code: classified.code,
+      requestId: response.headers.get('x-request-id') ?? undefined,
+      retryAfter: response.headers.get('retry-after') ?? undefined,
+    });
+    throw classified;
   }
   return body as AuthTokenResponse;
 }

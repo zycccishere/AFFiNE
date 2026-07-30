@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { Transactional } from '@nestjs-cls/transactional';
 
 import {
@@ -85,6 +85,8 @@ export type AuthRefreshResult =
 
 @Injectable()
 export class AuthSessionService {
+  private readonly logger = new Logger(AuthSessionService.name);
+
   constructor(
     private readonly config: Config,
     private readonly crypto: CryptoHelper,
@@ -115,6 +117,13 @@ export class AuthSessionService {
       absoluteExpiresAt,
       refreshToken: refresh.persisted,
     });
+    const replacedSessionIds =
+      await this.models.authSession.revokeOtherUserInstallationSessions(
+        input.userSessionId,
+        input.installationId,
+        session.id,
+        'replaced_by_sign_in'
+      );
     metrics.auth.counter('auth_session_created').add(1, {
       platform: input.platform,
     });
@@ -122,6 +131,17 @@ export class AuthSessionService {
       authSessionId: session.id,
       platform: input.platform,
     });
+    if (replacedSessionIds.length) {
+      metrics.auth
+        .counter('auth_session_revoked')
+        .add(replacedSessionIds.length, { reason: 'replaced_by_sign_in' });
+      for (const authSessionId of replacedSessionIds) {
+        this.event.emit('auth.session.revoked', {
+          authSessionId,
+          reason: 'replaced_by_sign_in',
+        });
+      }
+    }
     const created = isNewDevice
       ? await this.models.authSession.get(session.id)
       : null;
@@ -359,22 +379,31 @@ export class AuthSessionService {
   private async preparedRefresh(sourceTokenId: string, expiresAt: Date) {
     const key = `auth:session-refresh:${sourceTokenId}`;
     const created = this.createRefreshToken(expiresAt);
-    await this.cache.setnx(key, this.crypto.encrypt(JSON.stringify(created)), {
-      ttl: this.config.auth.token.refreshGracePeriod * 1000 + 5000,
-    });
-    const encrypted = await this.cache.get<string>(key);
-    if (!encrypted) return null;
-    const cached = JSON.parse(this.crypto.decrypt(encrypted)) as {
-      token: string;
-      persisted: { id: string; secretHash: string; expiresAt: string };
-    };
-    return {
-      token: cached.token,
-      persisted: {
-        ...cached.persisted,
-        expiresAt: new Date(cached.persisted.expiresAt),
-      },
-    };
+    try {
+      const encrypted = await this.cache.getOrSet(
+        key,
+        this.crypto.encrypt(JSON.stringify(created)),
+        this.config.auth.token.refreshGracePeriod * 1000 + 5000
+      );
+      if (!encrypted) {
+        this.logger.error('Auth session refresh cache returned no value.');
+        return null;
+      }
+      const cached = JSON.parse(this.crypto.decrypt(encrypted)) as {
+        token: string;
+        persisted: { id: string; secretHash: string; expiresAt: string };
+      };
+      return {
+        token: cached.token,
+        persisted: {
+          ...cached.persisted,
+          expiresAt: new Date(cached.persisted.expiresAt),
+        },
+      };
+    } catch (error) {
+      this.logger.error('Failed to prepare an auth session refresh.', error);
+      return null;
+    }
   }
 
   private parseRefreshToken(token: string) {

@@ -21,6 +21,11 @@ const SAFE_AUTH_CODES = new Set([
   'AUTH_OPERATION_CANCELLED',
   'AUTH_SESSION_EMPTY',
 ]);
+const STALE_ACCESS_FALLBACK_CODES = new Set([
+  'AUTH_SESSION_TEMPORARILY_UNAVAILABLE',
+  'NETWORK_ERROR',
+  'TOO_MANY_REQUESTS',
+]);
 
 export interface AuthTokenPair {
   version: 1;
@@ -87,6 +92,7 @@ export interface AuthTokenBrokerOptions {
   now?: () => number;
   random?: () => number;
   retryDelays?: number[];
+  refreshCooldownDelays?: number[];
   sleep?: (delay: number) => Promise<void>;
 }
 
@@ -104,6 +110,8 @@ export class AuthTokenBroker implements AuthTokenBrokerContract {
   private initialized: Promise<void> | null = null;
   private refreshPromise: Promise<AuthTokenPair> | null = null;
   private pending: { pair: AuthTokenPair; epoch: number } | null = null;
+  private refreshFailure: { code: string; retryAt: number } | null = null;
+  private refreshFailureCount = 0;
   private mutationEpoch = 0;
   private storageMutation: Promise<void> = Promise.resolve();
   private readonly listeners = new Set<(state: AuthState) => void>();
@@ -111,6 +119,7 @@ export class AuthTokenBroker implements AuthTokenBrokerContract {
   private readonly now: () => number;
   private readonly random: () => number;
   private readonly retryDelays: number[];
+  private readonly refreshCooldownDelays: number[];
   private readonly sleep: (delay: number) => Promise<void>;
 
   constructor(
@@ -121,6 +130,12 @@ export class AuthTokenBroker implements AuthTokenBrokerContract {
     this.now = options.now ?? Date.now;
     this.random = options.random ?? Math.random;
     this.retryDelays = options.retryDelays ?? [250, 1000];
+    this.refreshCooldownDelays = options.refreshCooldownDelays ?? [
+      5_000,
+      15_000,
+      60_000,
+      5 * 60_000,
+    ];
     this.sleep =
       options.sleep ??
       (delay => new Promise(resolve => setTimeout(resolve, delay)));
@@ -151,7 +166,19 @@ export class AuthTokenBroker implements AuthTokenBrokerContract {
     await this.initialize();
     if (!this.pair) return null;
     if (Date.parse(this.pair.accessExpiresAt) - this.now() <= minValidity) {
-      await this.refresh('proactive');
+      try {
+        await this.refresh('proactive');
+      } catch (error) {
+        const classified = classifyAuthError(error);
+        if (
+          STALE_ACCESS_FALLBACK_CODES.has(classified.code) &&
+          this.pair &&
+          Date.parse(this.pair.accessExpiresAt) > this.now()
+        ) {
+          return this.pair.accessToken;
+        }
+        throw classified;
+      }
     }
     return this.pair?.accessToken ?? null;
   }
@@ -160,6 +187,9 @@ export class AuthTokenBroker implements AuthTokenBrokerContract {
     await this.initialize();
     if (!this.pair) throw new AuthSessionError('AUTH_SESSION_EMPTY', false);
     if (!this.refreshPromise) {
+      if (!this.pending && reason !== 'manual') {
+        this.throwIfRefreshIsCoolingDown();
+      }
       this.refreshPromise = (
         this.pending ? this.persistPending() : this.performRefresh(reason)
       ).finally(() => {
@@ -173,6 +203,7 @@ export class AuthTokenBroker implements AuthTokenBrokerContract {
     await this.initialize();
     ++this.mutationEpoch;
     this.pending = null;
+    this.resetRefreshCooldown();
     let failed = false;
     try {
       await this.mutateStorage(() => this.storage.clear());
@@ -194,6 +225,7 @@ export class AuthTokenBroker implements AuthTokenBrokerContract {
     await this.initialize();
     ++this.mutationEpoch;
     this.pending = null;
+    this.resetRefreshCooldown();
     const refreshToken = this.pair?.refreshToken;
     let storageError: unknown;
     try {
@@ -266,6 +298,7 @@ export class AuthTokenBroker implements AuthTokenBrokerContract {
         throw new AuthSessionError('AUTH_OPERATION_CANCELLED', true);
       }
       if (!classified.transient) {
+        this.resetRefreshCooldown();
         try {
           await this.mutateStorage(() => this.storage.clear());
         } catch {
@@ -275,6 +308,7 @@ export class AuthTokenBroker implements AuthTokenBrokerContract {
           this.publish({ status: 'revoked', code: classified.code });
         }
       } else {
+        if (!this.pending) this.deferRefresh(classified.code);
         this.publish({
           status: 'offline-authenticated',
           session: this.toSnapshot(current),
@@ -298,6 +332,7 @@ export class AuthTokenBroker implements AuthTokenBrokerContract {
     }
     this.pending = null;
     this.pair = pending.pair;
+    this.resetRefreshCooldown();
     this.publish({
       status: 'authenticated',
       session: this.toSnapshot(pending.pair),
@@ -325,6 +360,34 @@ export class AuthTokenBroker implements AuthTokenBrokerContract {
         await this.sleep(delay * (0.75 + this.random() * 0.5));
       }
     }
+  }
+
+  private throwIfRefreshIsCoolingDown() {
+    if (!this.refreshFailure || this.now() >= this.refreshFailure.retryAt) {
+      return;
+    }
+    throw new AuthSessionError(this.refreshFailure.code, true);
+  }
+
+  private deferRefresh(code: string) {
+    if (!this.refreshCooldownDelays.length) return;
+    const delay =
+      this.refreshCooldownDelays[
+        Math.min(
+          this.refreshFailureCount,
+          this.refreshCooldownDelays.length - 1
+        )
+      ];
+    this.refreshFailureCount++;
+    this.refreshFailure = {
+      code,
+      retryAt: this.now() + delay * (0.75 + this.random() * 0.5),
+    };
+  }
+
+  private resetRefreshCooldown() {
+    this.refreshFailure = null;
+    this.refreshFailureCount = 0;
   }
 
   private toPair(response: AuthTokenResponse): AuthTokenPair {

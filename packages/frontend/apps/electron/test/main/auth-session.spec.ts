@@ -31,6 +31,7 @@ const runtime = vi.hoisted(() => ({
   isEncryptionAvailable: vi.fn(() => true),
   sync: vi.fn(),
   rename: vi.fn(),
+  loggerError: vi.fn(),
   safeEncrypt: vi.fn((value: string) => Buffer.from(value)),
   safeDecrypt: vi.fn((value: Buffer) => value.toString()),
 }));
@@ -96,7 +97,7 @@ vi.mock('electron', () => ({
 }));
 
 vi.mock('../../src/main/logger', () => ({
-  logger: { error: vi.fn() },
+  logger: { error: runtime.loggerError },
 }));
 
 import {
@@ -132,6 +133,7 @@ beforeEach(() => {
     () => runtime.encryptionAvailable
   );
   runtime.rename.mockClear();
+  runtime.loggerError.mockClear();
   runtime.sync.mockReset();
   runtime.safeEncrypt.mockClear();
   runtime.safeDecrypt.mockClear();
@@ -1141,11 +1143,58 @@ test('preserves credentials for unknown refresh errors', async () => {
       })
   );
 
-  await expect(getValidAccessToken(endpoint, 1_000_000)).rejects.toMatchObject({
+  await expect(getValidAccessToken(endpoint, 1_000_000)).resolves.toBe(
+    'still-valid'
+  );
+  await expect(getValidAccessToken(endpoint, 0)).resolves.toBe('still-valid');
+});
+
+test('logs safe refresh response diagnostics without credential data', async () => {
+  const endpoint = 'https://diagnostic-error.example';
+  const issued = tokenResponse('still-valid', 'd', 0.001);
+  await setAuthSession(endpoint, issued);
+  runtime.fetch.mockResolvedValue(
+    new Response(JSON.stringify({ code: 'UNKNOWN_SERVER_ERROR' }), {
+      status: 503,
+      headers: { 'x-request-id': 'request-123', 'retry-after': '5' },
+    })
+  );
+
+  await expect(getValidAccessToken(endpoint, 120_000)).rejects.toMatchObject({
     code: 'AUTH_SESSION_TEMPORARILY_UNAVAILABLE',
+  });
+  expect(runtime.loggerError).toHaveBeenCalledWith(
+    'Auth session refresh was rejected.',
+    {
+      endpoint,
+      status: 503,
+      code: 'AUTH_SESSION_TEMPORARILY_UNAVAILABLE',
+      requestId: 'request-123',
+      retryAfter: '5',
+    }
+  );
+  expect(JSON.stringify(runtime.loggerError.mock.calls)).not.toContain(
+    issued.refreshToken
+  );
+});
+
+test('classifies refresh transport failures as network errors', async () => {
+  const endpoint = 'https://network-error.example';
+  const issued = tokenResponse('expired', 'n', 0.001);
+  await setAuthSession(endpoint, issued);
+  runtime.fetch.mockRejectedValue(new TypeError('offline'));
+
+  await expect(getValidAccessToken(endpoint, 120_000)).rejects.toMatchObject({
+    code: 'NETWORK_ERROR',
     transient: true,
   });
-  await expect(getValidAccessToken(endpoint, 0)).resolves.toBe('still-valid');
+  expect(runtime.loggerError).toHaveBeenCalledWith(
+    'Auth session refresh request failed.',
+    { endpoint, errorType: 'TypeError' }
+  );
+  expect(JSON.stringify(runtime.loggerError.mock.calls)).not.toContain(
+    issued.refreshToken
+  );
 });
 
 test('clears credentials only for an allowlisted permanent refresh error', async () => {
@@ -1184,10 +1233,9 @@ test('preserves credentials for an unstructured 401 refresh response', async () 
     async () => new Response('<html>unauthorized</html>', { status: 401 })
   );
 
-  await expect(getValidAccessToken(endpoint, 1_000_000)).rejects.toMatchObject({
-    code: 'AUTH_SESSION_TEMPORARILY_UNAVAILABLE',
-    transient: true,
-  });
+  await expect(getValidAccessToken(endpoint, 1_000_000)).resolves.toBe(
+    'still-valid'
+  );
   await expect(getValidAccessToken(endpoint, 0)).resolves.toBe('still-valid');
   expect(runtime.files.get(sessionFile)).toContain(endpoint);
 });
@@ -1199,10 +1247,9 @@ test('preserves credentials for an unstructured server failure', async () => {
     async () => new Response('unavailable', { status: 503 })
   );
 
-  await expect(getValidAccessToken(endpoint, 1_000_000)).rejects.toMatchObject({
-    code: 'AUTH_SESSION_TEMPORARILY_UNAVAILABLE',
-    transient: true,
-  });
+  await expect(getValidAccessToken(endpoint, 1_000_000)).resolves.toBe(
+    'still-valid'
+  );
   await expect(getValidAccessToken(endpoint, 0)).resolves.toBe('still-valid');
 });
 

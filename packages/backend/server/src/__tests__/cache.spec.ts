@@ -40,6 +40,20 @@ test('should be able to set cache with non-exiting flag', async t => {
   t.is(await cache.get(key('test-nx')), 1);
 });
 
+test('should atomically get or set a cache value', async t => {
+  const cacheKey = key('test-get-or-set');
+  const values = await Promise.all(
+    Array.from({ length: 50 }, (_, value) =>
+      cache.getOrSet(cacheKey, { value }, 10_000)
+    )
+  );
+
+  t.truthy(values[0]);
+  t.true(values.every(value => value?.value === values[0]?.value));
+  t.deepEqual(await cache.get(cacheKey), values[0]);
+  t.true((await cache.ttl(cacheKey)) > 0);
+});
+
 test('should be able to set cache with ttl', async t => {
   t.true(await cache.set(key('test-ttl'), 1));
   t.is(await cache.get(key('test-ttl')), 1);
@@ -55,6 +69,10 @@ test('should reject invalid ttl options', async t => {
   t.is(await cache.get(key('test-invalid-ttl')), undefined);
   t.false(await cache.setnx(key('test-invalid-ttl-nx'), 1, { ttl: 0 }));
   t.is(await cache.get(key('test-invalid-ttl-nx')), undefined);
+  t.is(
+    await cache.getOrSet(key('test-invalid-ttl-get-or-set'), 1, 0),
+    undefined
+  );
 });
 
 test('should be able to incr/decr number cache', async t => {

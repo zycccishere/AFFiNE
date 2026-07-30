@@ -129,6 +129,45 @@ test.serial('emits new-device policy only for a new installation', async t => {
   t.is(events.length, 1);
 });
 
+test.serial('replaces older sessions from the same installation', async t => {
+  const revoked: Events['auth.session.revoked'][] = [];
+  const dispose = t.context.event.on('auth.session.revoked', event => {
+    revoked.push(event);
+  });
+  const first = await t.context.authSessions.create({
+    userSessionId: t.context.userSessionId,
+    installationId: 'reused-installation',
+    platform: 'electron',
+  });
+  const replacementParent = await t.context.auth.createUserSession(
+    t.context.userId
+  );
+  const replacement = await t.context.authSessions.create({
+    userSessionId: replacementParent.id,
+    installationId: 'reused-installation',
+    platform: 'electron',
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  dispose();
+
+  t.deepEqual(await t.context.authSessions.refresh(first.refreshToken), {
+    status: 'revoked',
+    code: 'AUTH_SESSION_REVOKED',
+  });
+  const sessions = await t.context.authSessions.list(t.context.userId);
+  t.deepEqual(
+    sessions.map(session => session.id),
+    [replacement.session.id]
+  );
+  t.true(
+    revoked.some(
+      event =>
+        event.authSessionId === first.session.id &&
+        event.reason === 'replaced_by_sign_in'
+    )
+  );
+});
+
 test.serial(
   'emits one new-device event for concurrent session creation',
   async t => {

@@ -23,6 +23,15 @@ end
 return value
 `;
 
+const GET_OR_SET_WITH_TTL_LUA = `
+local value = redis.call("GET", KEYS[1])
+if value then
+  return value
+end
+redis.call("PSETEX", KEYS[1], ARGV[2], ARGV[1])
+return ARGV[1]
+`;
+
 export function isValidCacheTtl(ttl: unknown): ttl is number {
   return typeof ttl === 'number' && Number.isSafeInteger(ttl) && ttl > 0;
 }
@@ -103,6 +112,27 @@ export class CacheProvider {
       .set(key, JSON.stringify(value), 'NX')
       .then(v => !!v)
       .catch(() => false);
+  }
+
+  /**
+   * Atomically returns the existing value or stores and returns the supplied
+   * value. Redis failures intentionally propagate because callers use this
+   * operation when a cache miss would compromise correctness.
+   */
+  async getOrSet<T = unknown>(
+    key: string,
+    value: T,
+    ttl: number
+  ): Promise<T | undefined> {
+    if (!isValidCacheTtl(ttl)) return undefined;
+    const result = await this.redis.eval(
+      GET_OR_SET_WITH_TTL_LUA,
+      1,
+      key,
+      JSON.stringify(value),
+      ttl
+    );
+    return typeof result === 'string' ? JSON.parse(result) : undefined;
   }
 
   async delete(key: string): Promise<boolean> {

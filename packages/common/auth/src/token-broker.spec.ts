@@ -104,17 +104,39 @@ describe('AuthTokenBroker', () => {
     const states: unknown[] = [];
     broker.observeAuthState(state => states.push(state));
 
-    const error = await broker.getValidAccessToken().catch(error => error);
-    expect(error).toMatchObject({
-      transient: true,
-    });
-    expect(JSON.stringify(error)).not.toContain('refresh-1');
+    await expect(broker.getValidAccessToken()).resolves.toBe('access-1');
     expect(JSON.stringify(states)).not.toContain('refresh-1');
     expect(storage.clear).not.toHaveBeenCalled();
     expect(states.at(-1)).toMatchObject({
       status: 'offline-authenticated',
       code: 'NETWORK_ERROR',
     });
+  });
+
+  test('cools down refresh attempts across requests after transient failures', async () => {
+    let currentTime = now;
+    const { storage, transport } = setup(pair(1, now - 1));
+    transport.refresh.mockRejectedValue({ code: 'NETWORK_ERROR' });
+    const broker = new AuthTokenBroker(storage, transport, {
+      now: () => currentTime,
+      random: () => 0.5,
+      retryDelays: [],
+      refreshCooldownDelays: [5_000, 15_000],
+    });
+
+    await expect(broker.getValidAccessToken()).rejects.toMatchObject({
+      code: 'NETWORK_ERROR',
+    });
+    await expect(broker.getValidAccessToken()).rejects.toMatchObject({
+      code: 'NETWORK_ERROR',
+    });
+    expect(transport.refresh).toHaveBeenCalledOnce();
+
+    currentTime += 5_000;
+    await expect(broker.getValidAccessToken()).rejects.toMatchObject({
+      code: 'NETWORK_ERROR',
+    });
+    expect(transport.refresh).toHaveBeenCalledTimes(2);
   });
 
   test('retries transient refresh failures with bounded jittered backoff', async () => {
@@ -397,7 +419,7 @@ describe('AuthTokenBroker', () => {
   });
 
   test('redacts unknown external error codes', async () => {
-    const { broker, transport } = setup(pair(1, now + 30_000));
+    const { broker, transport } = setup(pair(1, now - 1));
     transport.refresh.mockRejectedValueOnce({
       code: 'secret-refresh-1',
     });

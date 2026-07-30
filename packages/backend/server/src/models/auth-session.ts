@@ -134,6 +134,43 @@ export class AuthSessionModel extends BaseModel {
     });
   }
 
+  @Transactional()
+  async revokeOtherUserInstallationSessions(
+    userSessionId: string,
+    installationId: string,
+    keepId: string,
+    reason: string
+  ) {
+    const userSession = await this.db.userSession.findUnique({
+      where: { id: userSessionId },
+      select: { userId: true },
+    });
+    if (!userSession) return [];
+
+    const sessions = await this.db.authSession.findMany({
+      where: {
+        id: { not: keepId },
+        installationId,
+        revokedAt: null,
+        userSession: { userId: userSession.userId },
+      },
+      select: { id: true },
+    });
+    const ids = sessions.map(session => session.id);
+    if (!ids.length) return ids;
+
+    const revokedAt = new Date();
+    await this.db.authSession.updateMany({
+      where: { id: { in: ids }, revokedAt: null },
+      data: { revokedAt, revokeReason: reason },
+    });
+    await this.db.authRefreshToken.updateMany({
+      where: { authSessionId: { in: ids }, revokedAt: null },
+      data: { revokedAt },
+    });
+    return ids;
+  }
+
   async revoke(id: string, reason: string, userId?: string) {
     const now = new Date();
     const where = {
