@@ -35,20 +35,20 @@ import { pageHistoryModalAtom } from '../../../components/atoms/page-history';
 import { useBlockSuiteMetaHelper } from './use-block-suite-meta-helper';
 import { useExportPage } from './use-export-page';
 import {
-  applyYellowHighlight,
   canApplyYellowHighlight,
   CONTINUE_IN_AI_CHAT_KEYBINDING,
+  toggleYellowHighlight,
   useRegisterBlocksuiteEditorPhysicalShortcuts,
   YELLOW_HIGHLIGHT_KEYBINDING,
 } from './use-register-blocksuite-editor-physical-shortcuts';
 
 export {
-  applyYellowHighlight,
   canApplyYellowHighlight,
   hasHighlightableSelection,
   isContinueInAIChatKeyboardEvent,
   isPlainTextInputEvent,
   isYellowHighlightKeyboardEvent,
+  toggleYellowHighlight,
   YELLOW_HIGHLIGHT_KEYBINDING,
 } from './use-register-blocksuite-editor-physical-shortcuts';
 
@@ -400,7 +400,7 @@ export function useRegisterBlocksuiteEditorCommands(
         return;
       }
 
-      applyYellowHighlight(std);
+      toggleYellowHighlight(std);
     };
 
     unsubs.push(

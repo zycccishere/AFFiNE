@@ -5,6 +5,7 @@ import {
   formatBlockCommand,
   formatNativeCommand,
   formatTextCommand,
+  getTextAttributes,
 } from '@blocksuite/affine/inlines/preset';
 import {
   BlockSelection,
@@ -15,11 +16,11 @@ import { cssVarV2 } from '@toeverything/theme/v2';
 import { beforeEach, describe, expect, test, vi } from 'vitest';
 
 import {
-  applyYellowHighlight,
   canApplyYellowHighlight,
   isContinueInAIChatKeyboardEvent,
   isPlainTextInputEvent,
   isYellowHighlightKeyboardEvent,
+  toggleYellowHighlight,
   YELLOW_HIGHLIGHT_KEYBINDING,
 } from '../use-register-blocksuite-editor-commands';
 
@@ -165,7 +166,18 @@ describe('yellow highlight shortcut', () => {
     host.remove();
   });
 
-  test('reuses the native yellow background formatting pipeline', () => {
+  test.each([
+    {
+      currentBackground: undefined,
+      expectedBackground: cssVarV2('text/highlight/bg/yellow'),
+      name: 'applies yellow when the selection is not uniformly yellow',
+    },
+    {
+      currentBackground: cssVarV2('text/highlight/bg/yellow'),
+      expectedBackground: null,
+      name: 'removes yellow when the whole selection is already yellow',
+    },
+  ])('$name', ({ currentBackground, expectedBackground }) => {
     const branch = { pipe: vi.fn() };
     branch.pipe.mockReturnValue(branch);
     const run = vi.fn();
@@ -180,16 +192,23 @@ describe('yellow highlight shortcut', () => {
       }
     );
     const std = {
-      command: { chain: vi.fn(() => root) },
+      command: {
+        chain: vi.fn(() => root),
+        exec: vi.fn(() => [
+          true,
+          { textAttributes: { background: currentBackground } },
+        ]),
+      },
     } as unknown as BlockStdScope;
     const payload = {
       styles: {
-        background: cssVarV2('text/highlight/bg/yellow'),
+        background: expectedBackground,
       },
     };
 
-    applyYellowHighlight(std);
+    toggleYellowHighlight(std);
 
+    expect(std.command.exec).toHaveBeenCalledWith(getTextAttributes);
     expect(branch.pipe).toHaveBeenCalledWith(formatTextCommand, payload);
     expect(branch.pipe).toHaveBeenCalledWith(formatBlockCommand, payload);
     expect(branch.pipe).toHaveBeenCalledWith(formatNativeCommand, payload);

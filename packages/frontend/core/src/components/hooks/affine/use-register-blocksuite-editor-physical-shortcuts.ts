@@ -5,6 +5,7 @@ import {
   formatBlockCommand,
   formatNativeCommand,
   formatTextCommand,
+  getTextAttributes,
 } from '@blocksuite/affine/inlines/preset';
 import {
   getBlockSelectionsCommand,
@@ -137,10 +138,15 @@ export function isPlainTextInputEvent(
   return false;
 }
 
-export function applyYellowHighlight(std: BlockStdScope) {
+export function toggleYellowHighlight(std: BlockStdScope) {
+  const yellowBackground = cssVarV2('text/highlight/bg/yellow');
+  const [, { textAttributes }] = std.command.exec(getTextAttributes);
   const payload = {
     styles: {
-      background: cssVarV2('text/highlight/bg/yellow'),
+      background:
+        textAttributes?.background === yellowBackground
+          ? null
+          : yellowBackground,
     },
   };
   std.command
@@ -171,7 +177,7 @@ export function installBlocksuiteEditorPhysicalShortcuts(
     if (isYellowHighlightKeyboardEvent(event, options.isMacOS)) {
       if (!canApplyYellowHighlight(std, editorHost)) return;
       event.preventDefault();
-      applyYellowHighlight(std);
+      toggleYellowHighlight(std);
       return;
     }
 
